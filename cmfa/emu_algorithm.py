@@ -13,26 +13,43 @@ from collections import deque
 
 import pandas as pd
 
-from cmfa.fluxomics_data.emu import EMU, EMUReaction
+from cmfa.fluxomics_data.emu import EMU, EMUMap, EMUReaction
 from cmfa.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 from cmfa.fluxomics_data.reaction import AtomPattern, Reaction
 from cmfa.fluxomics_data.reaction_network import ReactionNetwork
 
 
 def decompose_network(
-    target_EMU: EMU, reaction_network: ReactionNetwork
+    target_EMU: EMU, reaction_network: ReactionNetwork, equivalent_emus={}
 ) -> pd.DataFrame:
-    """Return a EMU map with a list of EMUs based on the target compound from the reaction network."""
+    """
+    Return a EMU map with a list of EMUs based on the target compound from the reaction network.
+
+    Parameters
+    ----------
+    target_EMU: EMU
+        The target EMU to start decompose
+    reaction_network: ReactionNetwork
+        The reaction network to decompose
+    equivalent_emus: dict[cpd_id: emu_size:[list]]
+        A dictionary of equivalent EMUs formatted with compound id, emu size and a list of EMU atoms in string format: 'Fum':{3: ['123', '234'], 1: ['2', '3']}
+
+    Returns
+    -------
+    EMUMap
+        A EMU map with a set of EMUs and a list of EMU reactions
+
+    """
     MAM = reaction_network.reaction_adjacency_matrix()
     queue = deque([target_EMU])
     visited = set()
     emu_maps = {}
-    emu_cpd_list = {}
+    emu_set = set()
 
     while queue:
         # Keep poping new EMU added from previous round.
         cur_emu = queue.popleft()
-        # print(f"Current EMU: {cur_emu.compound}, have visited {visited}")
+        print(f"Current EMU: {cur_emu.id}, have queued {[e.id for e in queue]}")
         if cur_emu in visited:
             continue
         visited.add(cur_emu)
@@ -40,34 +57,33 @@ def decompose_network(
         # Add new EMU map if the EMU size is not added
         emu_size = cur_emu.size
         if emu_size not in emu_maps:
-            emu_maps[emu_size] = []
-            emu_cpd_list[emu_size] = []
+            emu_maps[emu_size] = set()
 
         # Find the reaction that is participated in the current emu
         participated_reactions = _find_participated_reactions(cur_emu, MAM)
-        new_map = []
-        emus = []
+        new_map = set()  # Initialize new_map as a set
         for r in participated_reactions:
             new_emu_reactions, new_emus = _atom_mapping_to_reaction(
                 cur_emu,
                 reaction_network.find_reaction_by_id(r),
                 reverse=False,
+                equivalent_emus=equivalent_emus,
             )
-            # print(new_emu_reactions, new_emus)
-            new_map.append(new_emu_reactions)
-            emus.append(new_emus)
-            # TODO: Find equivalent EMUs
+            new_map.update(
+                new_emu_reactions
+            )  # Add new_emu_reactions to new_map
             for e in new_emus:
                 if e not in visited and e not in queue:
                     queue.append(e)
-                if e not in emu_cpd_list[emu_size]:
-                    emu_cpd_list[emu_size] += [e]
-
+                emu_set.add(e)
         if len(new_map) > 0:
-            for i in new_map:
-                emu_maps[emu_size] += i
+            emu_maps[emu_size].update(
+                new_map
+            )  # Add elements of new_map to emu_maps[emu_size] using update()
 
-    return emu_maps, emu_cpd_list
+    return EMUMap(
+        emu_map=emu_maps, emu_set=emu_set, equivalent_emus=equivalent_emus
+    )
 
 
 def _find_participated_reactions(cur_emu, MAM):
@@ -76,13 +92,16 @@ def _find_participated_reactions(cur_emu, MAM):
 
     Parameters
     ----------
-    MAM: DataFrame representing the Metabolite Adjacency Matrix with multi-index columns.
-    cur_emu: The current EMU object, expected to have at least a 'compound' attribute.
+    cur_emu: EMU
+        The current EMU object that we want to find its participated reactions
+
+    MAM: DataFrame
+        DataFrame representing the Metabolite Adjacency Matrix with multi-index columns.
 
     Returns
     -------
-    A DataFrame filtered to show only the reactions (columns) in which the current EMU's compound participates.
-      The cells are boolean, indicating whether the reaction is non-empty (True) or not (False).
+    set
+        A set of reactions in which the current EMU's compound participates.
     """
     # Extract reactions for the current EMU's compound
     participated_reactions = MAM.xs(cur_emu.compound, level=0, axis=1).map(
@@ -98,9 +117,9 @@ def _find_participated_reactions(cur_emu, MAM):
 
 
 def _atom_mapping_to_reaction(
-    emu: EMU, reaction: Reaction, reverse: bool = False
+    emu: EMU, reaction: Reaction, reverse: bool = False, equivalent_emus={}
 ) -> list:
-    """Given an EMU and reaction information, returns an EMUReaction object."""
+    """Return an EMUReaction object and a set of EMU reactants. Given an EMU and reaction information."""
     try:
         atom_transitions = reaction.stoichiometry_input[emu.compound].keys()
     except:
@@ -108,7 +127,7 @@ def _atom_mapping_to_reaction(
             f"Cannot find the EMU compound in the corresponding reaction"
         )
 
-    emu_reactions = []
+    emu_reactions = set()
     # Use emu to find matching atoms in given compounds.
     # TODO: What if the emu matches two same compounds in reaction
     for transition in atom_transitions:
@@ -124,22 +143,41 @@ def _atom_mapping_to_reaction(
         emu_stoichiometry = {}
         emu_reactants = {emu}
         for cpd, stoich in reaction.stoichiometry_input.items():
-            # new_stoich = {}
             for pattern, coeff in stoich.items():
-                if cpd == emu.compound:  # Add the original EMU
-                    # new_stoich[emu.atom_number_input] = -coeff if reverse else coeff
-                    # emu_stoichiometry[cpd] = new_stoich
-                    emu_stoichiometry[emu.id] = -coeff if reverse else coeff
 
-                elif (not reverse and coeff < 0) or (
-                    reverse and reaction.reversible and coeff > 0
-                ):
-                    # For matched reactants or products in reverse reaction
-                    reactant_matched_atom_number = _find_matchable_atoms(
-                        pattern, matched_atoms
-                    )
-                    if len(reactant_matched_atom_number) != 0:
-                        emu_id = f"{cpd}_{reactant_matched_atom_number}"
+                reactant_matched_atom_number = _find_matchable_atoms(
+                    pattern, matched_atoms
+                )
+                emu_size = len(reactant_matched_atom_number)
+                if emu_size != 0:
+                    emu_id = f"{cpd}_{reactant_matched_atom_number}"
+
+                    # Handle equivalent EMU cases
+                    if cpd in equivalent_emus.keys():
+                        eq_emu_size = equivalent_emus[cpd]
+
+                        if emu_size in eq_emu_size.keys():
+                            if (
+                                reactant_matched_atom_number
+                                != eq_emu_size[emu_size][0]
+                            ):
+                                new_emu_id = f"{cpd}_{eq_emu_size[emu_size][0]}"
+                                emu_reactants.add(
+                                    EMU(
+                                        id=emu_id,
+                                        compound=cpd,
+                                        atom_number_input=reactant_matched_atom_number,
+                                        equivalent_emu=new_emu_id,
+                                    )
+                                )
+                                # Replacing old emu with new name
+                                emu_id = new_emu_id
+                                reactant_matched_atom_number = eq_emu_size[
+                                    emu_size
+                                ][0]
+
+                    # Update the EMU stoichiometry
+                    if emu_id not in emu_stoichiometry.keys():
                         emu_reactants.add(
                             EMU(
                                 id=emu_id,
@@ -147,20 +185,23 @@ def _atom_mapping_to_reaction(
                                 atom_number_input=reactant_matched_atom_number,
                             )
                         )
-                        # emu_stoichiometry.setdefault(cpd, {})[reactant_matched_atom_number] = -coeff if reverse else coeff
                         emu_stoichiometry[emu_id] = -coeff if reverse else coeff
-
-        emu_reactions.append(
+                    else:
+                        emu_stoichiometry[emu_id] += (
+                            -coeff if reverse else coeff
+                        )
+        # print(emu_stoichiometry)
+        emu_reactions.add(
             EMUReaction(
                 reaction_id=reaction.id, emu_stoichiometry=emu_stoichiometry
             )
         )
 
-    return emu_reactions, set(emu_reactants)
+    return emu_reactions, emu_reactants
 
 
 def _find_matchable_atoms(pattern: str, matched_atoms: str):
-    """Return matchable atoms between a pattern and matched_atoms, returning the positions as a string."""
+    """Return the positions of matchable atoms between a pattern and matched_atoms."""
     matched_pattern = [
         str(pattern.index(char) + 1)
         for char in matched_atoms

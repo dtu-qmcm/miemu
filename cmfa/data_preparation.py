@@ -212,14 +212,14 @@ def reverse_stoichiometry(stoichiometry):
     -------
     dict: A dictionary containing the reversed stoichiometry.
     """
-    reversed_stoichiometry = {}
+    rev_stoichiometry = {}
     for compound_id, atom_transition in stoichiometry.items():
         for pattern, coeff in atom_transition.items():
-            if compound_id not in reversed_stoichiometry:
-                reversed_stoichiometry[compound_id] = {}
-            reversed_stoichiometry[compound_id][pattern] = -1 * coeff
-    print(reverse_stoichiometry)
-    return reversed_stoichiometry
+            if compound_id not in rev_stoichiometry:
+                rev_stoichiometry[compound_id] = {}
+            rev_stoichiometry[compound_id][pattern] = -1 * coeff
+    print(rev_stoichiometry)
+    return rev_stoichiometry
 
 
 def parse_reaction_table(
@@ -245,6 +245,7 @@ def parse_reaction_table(
 
     for _, row in reaction_table.iterrows():
         stoichiometry, reversible = parse_reaction_equation(str(row["rxn_eqn"]))
+        print(stoichiometry)
         reaction = Reaction(
             id=str(row["rxn_id"]),
             name=str(row["rxn_id"]),
@@ -302,6 +303,7 @@ def load_dataset_from_csv(
     mid_measurements = parse_mid_measurements(mid_measurements_table)
     reaction_network = parse_reaction_table(reactions_table, "a")
     logging.info("Aggregating...")
+    print(flux_measurements)
     FD = FluxomicsDataset(
         reaction_network=reaction_network,
         tracers=tracers,

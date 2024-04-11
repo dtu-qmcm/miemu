@@ -1,13 +1,9 @@
 """emu_map.py includes a class for maps that generated from EMU algorithm."""
 
+from typing import Optional
+
 import pandas as pd
-from pydantic import (
-    BaseModel,
-    Field,
-    PositiveInt,
-    computed_field,
-    model_validator,
-)
+from pydantic import BaseModel, PositiveInt, computed_field, model_validator
 from sympy import Mul, Symbol
 
 
@@ -41,14 +37,15 @@ class EMU(BaseModel):
     id: str
     compound: str
     atom_number_input: str
+    equivalent_emu: Optional[str] = None
 
     def __repr__(self):
         """Return a self-description of the EMU."""
-        return f"EMU id: {self.id}, compound id: {self.compound}, atom pattern: {self.atom_number}"
+        return f"EMU id: {self.id}, compound id: {self.compound}, atom pattern: {self.atom_number}, equivalent EMU: {self.equivalent_emu}"
 
     def __hash__(self):
         """Return a unique hash of the EMU."""
-        return hash((self.compound, self.atom_number))
+        return hash((self.id))
 
     @computed_field
     @property
@@ -90,7 +87,8 @@ class EMUReaction(BaseModel):
 
     def __hash__(self):
         """Return a unique hash of the EMU."""
-        return hash((self.reaction_id, self.emu_stoichiometry))
+        stoich_tuple = tuple(sorted(self.emu_stoichiometry.items()))
+        return hash((self.reaction_id, stoich_tuple))
 
     @model_validator(mode="after")
     def check_emu_balance(self):
@@ -138,21 +136,26 @@ class EMUMap(BaseModel):
 
     Attributes
     ----------
-    emu_set: dict[int, [EMU]]
-        A dictionary of EMU size as key and a list of EMUs.
+    emu_set: [EMU]
+        A set of EMUs.
     emu_map: dict[int, [EMUReaction]]
         A dictionary of EMU size as key and a list of EMU reactions.
     """
 
-    emu_set: dict[int, list]
+    emu_set: set[EMU]
     emu_map: dict[int, list]
 
-    def create_emu_stoichiometry_matrix(self, emu_size):
-        """Return the EMU stoichiometry matrix for a given EMU size."""
+    def __max__(self) -> int:
+        """Return the largest EMU size."""
+        return max(self.emu_map.keys())
+
+    def create_emu_stoichiometry_matrix(emu_network, emu_size):
+        """Return a matrix of EMU stoichiometry for a given EMU size."""
+        # Create matrix indices
         reactants = set()
         products = set()
 
-        for reaction in self.emu_map[emu_size]:
+        for reaction in emu_network[emu_size]:
             # Directly extend the sets without checking the length
             reactants.update([" * ".join(reaction.reactants)])
             products.update([" * ".join(reaction.products)])
@@ -163,7 +166,7 @@ class EMUMap(BaseModel):
         # Initialize the DataFrame with indices for both rows and columns
         matrix = pd.DataFrame(index=indices, columns=indices, data=[])
         # Populate the matrix
-        for reaction in self.emu_map[emu_size]:
+        for reaction in emu_network[emu_size]:
             row_key, col_key = None, None  # Initialize keys
 
             for emu_id, stoich in reaction.emu_stoichiometry.items():
@@ -183,5 +186,28 @@ class EMUMap(BaseModel):
                 if row_key and col_key:
                     cell_value = abs(stoich) * reaction.flux_symbol
                     matrix.at[row_key, col_key] = cell_value
+        # Remove columns with all NaN values
+        updated_matrix = _update_flux_ratios(matrix.dropna(axis=1, how="all"))
+
+        return updated_matrix
+
+    def _update_flux_ratios(matrix):
+        """Return a new matrix with updated flux ratios."""
+        for col in matrix.columns:
+            # Initialize a dictionary to count the occurrences of each symbol
+            symbol_count = {}
+
+            # Count the occurrences of each symbol in the column
+            for item in matrix[col].dropna():
+                _, symbol = item.as_coeff_Mul()
+                symbol_count[symbol] = symbol_count.get(symbol, 0) + 1
+
+            # Corrected iteration over DataFrame items
+            for index, item in matrix[col].dropna().items():
+                coeff, symbol = item.as_coeff_Mul()
+                if symbol in symbol_count:
+                    # Update the coefficient
+                    updated_coeff = coeff / symbol_count[symbol]
+                    matrix.at[index, col] = updated_coeff * symbol
 
         return matrix
