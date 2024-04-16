@@ -149,13 +149,25 @@ class EMUMap(BaseModel):
         """Return the largest EMU size."""
         return max(self.emu_map.keys())
 
-    def create_emu_stoichiometry_matrix(emu_network, emu_size):
-        """Return a matrix of EMU stoichiometry for a given EMU size."""
+    def create_emu_stoichiometry_matrix(self, emu_size):
+        """
+        Return an adjacency matrix based on the EMU map and the EMU size.
+
+        Parameters
+        ----------
+        emu_size: int
+            The EMU size as a key to create the adjacency matrix.
+
+        Returns
+        -------
+        pd.DataFrame
+            An adjacency matrix based on the EMU map and the EMU size.
+        """
         # Create matrix indices
         reactants = set()
         products = set()
 
-        for reaction in emu_network[emu_size]:
+        for reaction in self.emu_map[emu_size]:
             # Directly extend the sets without checking the length
             reactants.update([" * ".join(reaction.reactants)])
             products.update([" * ".join(reaction.products)])
@@ -166,7 +178,7 @@ class EMUMap(BaseModel):
         # Initialize the DataFrame with indices for both rows and columns
         matrix = pd.DataFrame(index=indices, columns=indices, data=[])
         # Populate the matrix
-        for reaction in emu_network[emu_size]:
+        for reaction in self.emu_map[emu_size]:
             row_key, col_key = None, None  # Initialize keys
 
             for emu_id, stoich in reaction.emu_stoichiometry.items():
@@ -187,11 +199,13 @@ class EMUMap(BaseModel):
                     cell_value = abs(stoich) * reaction.flux_symbol
                     matrix.at[row_key, col_key] = cell_value
         # Remove columns with all NaN values
-        updated_matrix = _update_flux_ratios(matrix.dropna(axis=1, how="all"))
+        updated_matrix = self._update_flux_ratios(
+            matrix.dropna(axis=1, how="all")
+        )
 
         return updated_matrix
 
-    def _update_flux_ratios(matrix):
+    def _update_flux_ratios(self, matrix):
         """Return a new matrix with updated flux ratios."""
         for col in matrix.columns:
             # Initialize a dictionary to count the occurrences of each symbol

@@ -49,7 +49,6 @@ def decompose_network(
     while queue:
         # Keep poping new EMU added from previous round.
         cur_emu = queue.popleft()
-        print(f"Current EMU: {cur_emu.id}, have queued {[e.id for e in queue]}")
         if cur_emu in visited:
             continue
         visited.add(cur_emu)
@@ -118,8 +117,26 @@ def _find_participated_reactions(cur_emu, MAM):
 
 def _atom_mapping_to_reaction(
     emu: EMU, reaction: Reaction, reverse: bool = False, equivalent_emus={}
-) -> list:
-    """Return an EMUReaction object and a set of EMU reactants. Given an EMU and reaction information."""
+) -> tuple:
+    """
+    Given an EMU and reaction information, returns an EMUReaction object.
+
+    Parameters
+    ----------
+    emu: EMU
+        The current EMU compound that maps to EMUs and EMU reactions
+    reaction: Reaction
+        The target reaction that you would like to map
+    reverse: bool
+        Whether the reaction is reversible or not
+    equivalent_emus: dict
+        A dictionary of equivalent EMUs formatted with compound id, emu size and a list of EMU atoms in string format: 'Fum':{3: ['123', '234'], 1: ['2', '3']}
+
+    Returns
+    -------
+    tuple
+        A tuple of two sets, one for EMU Reactions and a set of EMU compounds.
+    """
     try:
         atom_transitions = reaction.stoichiometry_input[emu.compound].keys()
     except:
@@ -129,7 +146,6 @@ def _atom_mapping_to_reaction(
 
     emu_reactions = set()
     # Use emu to find matching atoms in given compounds.
-    # TODO: What if the emu matches two same compounds in reaction
     for transition in atom_transitions:
         adjusted_indices = [i - 1 for i in emu.atom_number]
         try:

@@ -42,6 +42,7 @@ class Compound(BaseModel):
     # n_labellable_atoms: int = Field(ge=0)
     fragment_id: Optional[str] = None
     m_z: Optional[PositiveFloat] = None
+    symmetry: Optional[bool] = None
 
     def __repr__(self):
         """Return a self-description of the compound."""
