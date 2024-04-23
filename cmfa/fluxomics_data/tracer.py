@@ -1,6 +1,16 @@
 """tracer.py includes the description of tracers and experiments."""
 
-from pydantic import BaseModel, Field, PositiveInt, field_validator
+from typing import Dict, List
+
+import numpy as np
+from pydantic import (
+    BaseModel,
+    Field,
+    NonNegativeFloat,
+    PositiveInt,
+    field_validator,
+    model_validator,
+)
 
 
 class Tracer(BaseModel):
@@ -17,17 +27,22 @@ class Tracer(BaseModel):
         tracer compound identifier, e.g. "Glu__L"
 
     labelled_atom_positions: set[PositiveInt]
-        Positions of the carbon atoms in the tracer.
+        A set of positions of the carbon atoms in the tracer.
+
+    atom_mdv:
+        The Mass Distribution Vector (MDV) for the labeled atoms.
+        This vector provides the relative abundances of different isotopomers resulting from the tracer incorporation.
+        For example, "[0,1]" indicate that there are no unlabeled forms and 100% of the molecules are labeled at the specified positions.
 
     purity: float
-        The purity of the tracer, a float between 0 and 1, can be called as
-        auto_mdv.
+        The purity or enrichment of the tracer, a float between 0 and 1.
 
     """
 
     isotope: str
     compound: str
-    labelled_atom_positions: set[PositiveInt]  # If empty is allowed
+    labelled_atom_positions: set[PositiveInt]
+    atom_mdv: list[NonNegativeFloat]
     purity: float = Field(default=1, gt=0, le=1)
 
     def __repr__(self):
@@ -42,6 +57,20 @@ class Tracer(BaseModel):
         """Return a unique hash of the compound."""
         return hash((self.isotope, self.compound, self.purity))
 
+    @field_validator("atom_mdv")
+    def validate_mdv(cls, v, values):
+        """Return whether the MDV sums up to 1."""
+        if sum(v) != 1:
+            raise ValueError("The sum of the atom MDV must be 1.")
+        return v
+
+    def get_mdv(self) -> np.array:
+        """Return the MDV for the tracer considering purity."""
+        mdv = (
+            np.array(self.atom_mdv, dtype=float) * self.purity
+        )  # Apply purity to each isotopomer
+        return mdv / mdv.sum()
+
 
 class TracerExperiment(BaseModel):
     """
@@ -52,20 +81,21 @@ class TracerExperiment(BaseModel):
     experiment_id:
         Identifier for the experiment.
 
-    tracer_enrichments: dict[str, float]
-        A dictionary of tracers id and enrichment value, e.g. 90% of [1,2]A and 10% of [2]B is in the medium.
+    tracer_ratio: dict[str, float]
+        A dictionary of tracers id and enrichment (ratio) value, e.g. 90% of [1,2]A and 10% of [2]B is in the medium.
 
     """
 
     experiment_id: str
-    tracer_enrichments: dict[str, float] = dict()
+    tracers: dict[str, Tracer]
+    tracer_ratios: dict[str, float]
 
     def __repr__(self):
         """Return a string representation of the TracerExperiment instance."""
         enrichments_repr = ", ".join(
             [
                 f"{isotope}: {enrichment}"
-                for isotope, enrichment in self.tracer_enrichments.items()
+                for isotope, enrichment in self.tracer_ratios.items()
             ]
         )
         return (
@@ -73,22 +103,29 @@ class TracerExperiment(BaseModel):
             f"tracer_enrichments={{ {enrichments_repr} }}>"
         )
 
-    @field_validator("tracer_enrichments")
+    @model_validator(mode="after")
+    def chk_tracer_ratios(self):
+        """Check if the tracer ratios sum up to 1."""
+        if self.tracer_ratios and sum(self.tracer_ratios.values()) != 1:
+            raise ValueError("The sum of the tracer ratios must be 1.")
+        return self
+
+    @field_validator("tracer_ratios")
     def validate_tracers(cls, v):
         """Validate the tracers in the experiment."""
         if not all(
-            isinstance(isotope, str) and isinstance(enrichment, float)
-            for isotope, enrichment in v.items()
+            isinstance(isotope, str) and isinstance(ratio, float)
+            for isotope, ratio in v.items()
         ):
             raise ValueError(
                 "Tracers must be a dictionary with tracer ID strings as keys and float as values"
             )
-        # TODO: Check if tracer is found.
         return v
 
-    def add_tracer(self, isotope: str, enrichment: float):
-        """Add a new tracer to the experiment."""
-        self.tracers[isotope] = enrichment
+    def add_tracer(self, tracer: Tracer, ratio: float):
+        """Add or update a tracer and its enrichment to the experiment."""
+        self.tracers[tracer.isotope] = tracer
+        self.tracer_enrichments[tracer.isotope] = ratio
 
     def update_tracer_enrichment(self, isotope: str, enrichment: float):
         """Update tracer information."""
@@ -96,3 +133,51 @@ class TracerExperiment(BaseModel):
             self.tracers[isotope] = enrichment
         else:
             raise ValueError(f"Tracer {isotope} not found in experiment")
+
+    def get_compounds(self) -> Dict[str, List[str]]:
+        """
+        Return a dictionary of compounds and their associated tracers.
+
+        Returns
+        -------
+        Dict[str, List[str]]
+            A dictionary where keys are compound names and values are lists of tracer IDs that label them.
+        """
+        compound_dict = {}
+        for tracer_id, tracer in self.tracers.items():
+            if tracer.compound in compound_dict:
+                compound_dict[tracer.compound].append(tracer_id)
+            else:
+                compound_dict[tracer.compound] = [tracer_id]
+        return compound_dict
+
+    def get_compound_mid(self, compound: str) -> np.array:
+        """Return the combined MID for a specific compound in the experiment."""
+        max_length = max(
+            (
+                len(tracer.atom_mdv)
+                for tracer in self.tracers.values()
+                if tracer.compound == compound
+            ),
+            default=0,
+        )
+        combined_mid = np.zeros(max_length)
+
+        for tracer_id, tracer in self.tracers.items():
+            if tracer.compound == compound:
+                tracer_mdv = tracer.get_mdv()
+                ratio = self.tracer_ratios.get(tracer_id, 0)
+
+                # Extend tracer MDV to max length with zeros if necessary
+                extended_mdv = np.pad(
+                    tracer_mdv, (0, max_length - len(tracer_mdv)), "constant"
+                )
+
+                # Weighted addition of tracer MDVs
+                combined_mid += ratio * extended_mdv
+
+        if not combined_mid.any():
+            raise ValueError(f"No tracers found for compound {compound}")
+
+        # Normalize to ensure the sum equals 1
+        return combined_mid / combined_mid.sum()

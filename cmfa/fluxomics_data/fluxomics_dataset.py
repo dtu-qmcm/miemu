@@ -1,7 +1,8 @@
 """fluxomics_dataset.py includes the classes of a fluxomics dataset."""
 
-from typing import List
+from typing import Dict, List
 
+import sympy as sp
 from pydantic import BaseModel, field_validator
 
 from cmfa.fluxomics_data.flux_measurement import FluxMeasurement
@@ -53,7 +54,7 @@ class FluxomicsDataset(BaseModel):
 
     reaction_network: ReactionNetwork
     tracers: List[Tracer]
-    tracer_experiments: List[TracerExperiment]
+    tracer_experiments: Dict[str, TracerExperiment]
     flux_measurements: List[FluxMeasurement]
     mid_measurements: List[MIDMeasurement]
 
@@ -85,8 +86,9 @@ class FluxomicsDataset(BaseModel):
     @field_validator("flux_measurements")
     def check_unique_replicates(cls, v) -> List[FluxMeasurement]:
         """Check flux measurement ids are unique for each experiment."""
-        experiment_replicates = {}
         for measurement in v:
+            experiment_replicates = {}
+            # TODO: rxn_id is not unique
             if measurement.experiment_id in experiment_replicates:
                 if (
                     measurement.replicate

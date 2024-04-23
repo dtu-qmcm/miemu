@@ -29,40 +29,52 @@ def parse_tracer_table(
     tracer_table: pd.DataFrame,
 ) -> Tuple[List[Tracer], List[TracerExperiment]]:
     """
-    Read tracer data from a CSV file.
+    Read tracer data from a DataFrame.
 
     Parameters
     ----------
     tracer_table : pd.DataFrame
-        Result of running pd.read_csv against a suitable file, e.g.
-        https://github.com/biosustain/cmfa/blob/main/data/test_data/tracers.csv
+        A DataFrame containing tracer and tracer experiment data.
 
     Returns
     -------
     List[Tracer]
-        A list of Tracer objects from the file.
+        A list of Tracer objects from the table.
     List[TracerExperiment]
-        A list of TracerExperiment objects loaded from the file.
+        A list of TracerExperiment objects loaded from the table.
     """
-    te_dict = dict()
-    tracers = []
+    tracers = {}
+    tracer_experiments = {}
+
     for _, row in tracer_table.iterrows():
-        if not any(t.isotope == row["tracer_id"] for t in tracers):
-            new_tracer = Tracer(
-                isotope=row["tracer_id"],
+        tracer_id = row["tracer_id"]
+        experiment_id = row["experiment_id"]
+
+        # Create or update Tracer
+        if tracer_id not in tracers:
+            tracers[tracer_id] = Tracer(
+                isotope=tracer_id,
                 compound=row["met_id"],
                 labelled_atom_positions=set(json.loads(row["atom_ids"])),
-                purity=row["ratio"],
+                atom_mdv=json.loads(row["atom_mdv"]),
+                purity=row["enrichment"],
             )
-            tracers.append(new_tracer)
-        if row["experiment_id"] not in te_dict.keys():
-            te_dict[row["experiment_id"]] = dict()
-        te_dict[row["experiment_id"]][row["tracer_id"]] = row["enrichment"]
-    tracer_experiments = [
-        TracerExperiment(experiment_id=k, tracer_enrichments=v)
-        for k, v in te_dict.items()
-    ]
-    return tracers, tracer_experiments
+
+        # Update or create TracerExperiment
+        if experiment_id not in tracer_experiments:
+            tracer_experiments[experiment_id] = TracerExperiment(
+                experiment_id=experiment_id, tracer_ratios={}, tracers={}
+            )
+
+        # Link tracer and ratio in the experiment
+        tracer_experiments[experiment_id].tracer_ratios[tracer_id] = row[
+            "ratio"
+        ]
+        tracer_experiments[experiment_id].tracers[tracer_id] = tracers[
+            tracer_id
+        ]
+
+    return list(tracers.values()), tracer_experiments
 
 
 def parse_flux_measurements(
