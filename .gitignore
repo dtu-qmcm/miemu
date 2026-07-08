@@ -1,4 +1,7 @@
 .venv
+.agent/*
+.github/*
+.claude/*
 # Keep non-raw data out of version control by default
 data/*/*
 !data/raw/*
@@ -90,3 +93,6 @@ target/
 
 # Mypy cache
 .mypy_cache/
+
+# Agent working folder (not committed)
+.agent/

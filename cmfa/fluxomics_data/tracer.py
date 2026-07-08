@@ -81,6 +81,9 @@ class TracerExperiment(BaseModel):
     experiment_id:
         Identifier for the experiment.
 
+    tracers: dict[str, Tracer]
+        A dictionary of tracers id and Tracer object.
+
     tracer_ratio: dict[str, float]
         A dictionary of tracers id and enrichment (ratio) value, e.g. 90% of [1,2]A and 10% of [2]B is in the medium.
 
@@ -102,13 +105,6 @@ class TracerExperiment(BaseModel):
             f"<TracerExperiment experiment_id={self.experiment_id}, "
             f"tracer_enrichments={{ {enrichments_repr} }}>"
         )
-
-    @model_validator(mode="after")
-    def chk_tracer_ratios(self):
-        """Check if the tracer ratios sum up to 1."""
-        if self.tracer_ratios and sum(self.tracer_ratios.values()) != 1:
-            raise ValueError("The sum of the tracer ratios must be 1.")
-        return self
 
     @field_validator("tracer_ratios")
     def validate_tracers(cls, v):
@@ -151,8 +147,37 @@ class TracerExperiment(BaseModel):
                 compound_dict[tracer.compound] = [tracer_id]
         return compound_dict
 
+    def get_labelled_positions(self) -> List[PositiveInt]:
+        """
+        Return a list of the labelled atom positions in the experiment.
+
+        Returns
+        -------
+        List[PositiveInt]
+            A list of the labelled atom positions in the experiment.
+        """
+        labelled_positions = []
+        for tracer in self.tracers.values():
+            labelled_positions.extend(tracer.labelled_atom_positions)
+        return set(labelled_positions)
+
     def get_compound_mid(self, compound: str) -> np.array:
-        """Return the combined MID for a specific compound in the experiment."""
+        """
+        Calculate the combined MID for a specific compound in the experiment.
+
+        Includes the proportion of the compound that is unlabeled.
+
+        Parameters
+        ----------
+        compound: str
+            The identifier of the compound to calculate the MID for.
+
+        Returns
+        -------
+        np.array
+            An array representing the MID of the compound.
+        """
+        # Determine the maximum length of the MID vectors based on the number of labeled positions
         max_length = max(
             (
                 len(tracer.atom_mdv)
@@ -162,11 +187,13 @@ class TracerExperiment(BaseModel):
             default=0,
         )
         combined_mid = np.zeros(max_length)
+        total_ratio = 0  # To track the sum of tracer ratios used
 
         for tracer_id, tracer in self.tracers.items():
             if tracer.compound == compound:
                 tracer_mdv = tracer.get_mdv()
                 ratio = self.tracer_ratios.get(tracer_id, 0)
+                total_ratio += ratio
 
                 # Extend tracer MDV to max length with zeros if necessary
                 extended_mdv = np.pad(
@@ -175,6 +202,12 @@ class TracerExperiment(BaseModel):
 
                 # Weighted addition of tracer MDVs
                 combined_mid += ratio * extended_mdv
+
+        # Check for unlabeled portion and adjust the M+0 isotopomer
+        unlabeled_portion = 1 - total_ratio
+        if unlabeled_portion > 0:
+            # Assuming the first position in the MID corresponds to M+0
+            combined_mid[0] += unlabeled_portion
 
         if not combined_mid.any():
             raise ValueError(f"No tracers found for compound {compound}")
