@@ -1,6 +1,6 @@
 """Unit tests for the FluxomicsDataset data model."""
 
-from cmfa.fluxomics_data.fluxomics_dataset import FluxomicsDataset
+from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 
 from .test_flux_measurement import EXAMPLE_FLUX_MEASUREMENT_INPUT
 from .test_mid_measurement import EXAMPLE_MID_MEASUREMENT_INPUT

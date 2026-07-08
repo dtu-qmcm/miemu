@@ -13,16 +13,16 @@ from typing import Dict, List, Set, Tuple
 
 import pandas as pd
 
-from cmfa.fluxomics_data.compound import Compound
-from cmfa.fluxomics_data.flux_measurement import FluxMeasurement
-from cmfa.fluxomics_data.fluxomics_dataset import FluxomicsDataset
-from cmfa.fluxomics_data.mid_measurement import (
+from miemu.fluxomics_data.compound import Compound
+from miemu.fluxomics_data.flux_measurement import FluxMeasurement
+from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
+from miemu.fluxomics_data.mid_measurement import (
     MIDMeasurement,
     MIDMeasurementComponent,
 )
-from cmfa.fluxomics_data.reaction import Reaction
-from cmfa.fluxomics_data.reaction_network import ReactionNetwork
-from cmfa.fluxomics_data.tracer import Tracer, TracerExperiment
+from miemu.fluxomics_data.reaction import Reaction
+from miemu.fluxomics_data.reaction_network import ReactionNetwork
+from miemu.fluxomics_data.tracer import Tracer, TracerExperiment
 
 
 def parse_tracer_table(
@@ -87,7 +87,7 @@ def parse_flux_measurements(
     ----------
     measurement_table : pd.DataFrame
         Result of running pd.read_csv against a suitable table, e.g.
-        https://github.com/biosustain/cmfa/blob/main/data/test_data/flux.csv
+        https://github.com/dtu-qmcm/emu/blob/main/data/test_data/flux.csv
 
     Returns
     -------
@@ -117,7 +117,7 @@ def parse_mid_measurements(
     ----------
     file_path : pd.DataFrame
         Result of running pd.read_csv against a suitable table, e.g.
-        https://github.com/biosustain/cmfa/blob/main/data/test_data/ms_measurements.csv
+        https://github.com/dtu-qmcm/emu/blob/main/data/test_data/ms_measurements.csv
 
     Returns
     -------
@@ -246,7 +246,7 @@ def parse_reaction_table(
     ----------
     reaction_table : pd.DataFrame
         Result of running pd.read_csv against a suitable table, e.g.
-        https://github.com/biosustain/cmfa/blob/main/data/test_data/reactions.csv
+        https://github.com/dtu-qmcm/emu/blob/main/data/test_data/reactions.csv
 
     Returns
     -------

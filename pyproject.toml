@@ -3,12 +3,12 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cmfa"
+name = "miemu"
 authors = [
-    {name = "Teddy Groves and Te Chen", email = "tedgro@biosustain.dtu.dk"},
+    {name = "Te Chen", email = "techen@dtu.dk"},
 ]
 version = "0.0.1"
-description = "Compositional Metabolic Flux Analysis"
+description = "Minimum Implementation of Elementary Metabolic Units Algorithm"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -33,7 +33,7 @@ development = [
 ]
 
 [tool.setuptools]
-packages = ["cmfa"]
+packages = ["miemu"]
 
 [tool.black]
 line-length = 80
@@ -80,7 +80,7 @@ addopts = [
 
 [tool.ruff]
 # Set the path to your project's source files
-include = ["cmfa/**/*.py", "tests/**/*.py"]
+include = ["miemu/**/*.py", "tests/**/*.py"]
 
 # Optionally, you can also configure ruff to exclude certain files or directories
 exclude = [

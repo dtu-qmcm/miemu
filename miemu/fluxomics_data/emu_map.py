@@ -4,8 +4,8 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel, PositiveInt, field_validator, model_validator
 
-from cmfa.fluxomics_data.compound import Compound
-from cmfa.fluxomics_data.reaction import Reaction
+from miemu.fluxomics_data.compound import Compound
+from miemu.fluxomics_data.reaction import Reaction
 
 
 class EMUReaction(BaseModel):

@@ -2,7 +2,7 @@
 
 ENV_MARKER = .venv/.bibat.marker
 ACTIVATE_VENV = .venv/bin/activate
-SRC = cmfa
+SRC = miemu
 DOCS_DIR = docs
 
 REPORT_STEM = docs/report
@@ -18,7 +18,7 @@ endif
 env: $(ENV_MARKER)
 
 $(ACTIVATE_VENV):
-	python -m venv .venv --prompt=cmfa
+	python -m venv .venv --prompt=miemu
 
 $(QUARTO_EXTENSIONS_FOLDER):
 	cd docs && quarto add quarto-ext/include-code-files && cd -

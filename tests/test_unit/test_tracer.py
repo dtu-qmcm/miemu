@@ -1,6 +1,6 @@
 """Unit tests for models of tracers."""
 
-from cmfa.fluxomics_data.tracer import Tracer, TracerExperiment
+from miemu.fluxomics_data.tracer import Tracer, TracerExperiment
 
 EXAMPLE_TRACER_INPUT = {
     "isotope": "[1,2-13C]glucose",

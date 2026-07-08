@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from cmfa.data_preparation import (
+from miemu.data_preparation import (
     import_fluxomics_dataset_from_json,
     load_dataset_from_csv,
 )

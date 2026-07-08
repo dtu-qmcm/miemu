@@ -448,7 +448,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cmfa"
+name = "miemu"
 version = "0.0.1"
 source = { editable = "." }
 dependencies = [

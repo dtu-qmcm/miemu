@@ -14,8 +14,8 @@ from pydantic import (
     model_validator,
 )
 
-from cmfa.fluxomics_data.compound import Compound
-from cmfa.fluxomics_data.reaction import Reaction
+from miemu.fluxomics_data.compound import Compound
+from miemu.fluxomics_data.reaction import Reaction
 
 
 class ReactionNetwork(BaseModel):

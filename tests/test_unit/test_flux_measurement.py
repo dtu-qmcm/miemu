@@ -1,6 +1,6 @@
 """Unit tests for model of flux measurements."""
 
-from cmfa.fluxomics_data.flux_measurement import FluxMeasurement
+from miemu.fluxomics_data.flux_measurement import FluxMeasurement
 
 EXAMPLE_FLUX_MEASUREMENT_INPUT = {
     "reaction_id": "v6",

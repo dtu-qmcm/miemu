@@ -5,9 +5,9 @@ from copy import deepcopy
 import pandas as pd
 import pytest
 
-from cmfa.fluxomics_data.compound import Compound
-from cmfa.fluxomics_data.reaction import Reaction
-from cmfa.fluxomics_data.reaction_network import ReactionNetwork
+from miemu.fluxomics_data.compound import Compound
+from miemu.fluxomics_data.reaction import Reaction
+from miemu.fluxomics_data.reaction_network import ReactionNetwork
 
 EXAMPLE_NETWORK_INPUT = {
     "id": "Example metabolic network",

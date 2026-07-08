@@ -1,6 +1,6 @@
 """Unit tests for models of fluxomics measurements."""
 
-from cmfa.fluxomics_data.mid_measurement import MIDMeasurement
+from miemu.fluxomics_data.mid_measurement import MIDMeasurement
 
 EXAMPLE_MID_MEASUREMENT_INPUT = {
     "experiment_id": "e1",

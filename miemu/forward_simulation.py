@@ -15,8 +15,8 @@ import numpy as np
 import pandas as pd
 import sympy as sp
 
-from cmfa.fluxomics_data.flux_measurement import FluxMeasurement
-from cmfa.fluxomics_data.fluxomics_dataset import FluxomicsDataset
+from miemu.fluxomics_data.flux_measurement import FluxMeasurement
+from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 
 
 def forward_simulation(model, emumap, tracer_experiment_id):

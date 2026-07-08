@@ -13,10 +13,10 @@ from collections import deque
 
 import pandas as pd
 
-from cmfa.fluxomics_data.emu import EMU, EMUMap, EMUReaction
-from cmfa.fluxomics_data.fluxomics_dataset import FluxomicsDataset
-from cmfa.fluxomics_data.reaction import AtomPattern, Reaction
-from cmfa.fluxomics_data.reaction_network import ReactionNetwork
+from miemu.fluxomics_data.emu import EMU, EMUMap, EMUReaction
+from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
+from miemu.fluxomics_data.reaction import AtomPattern, Reaction
+from miemu.fluxomics_data.reaction_network import ReactionNetwork
 
 
 def decompose_network(

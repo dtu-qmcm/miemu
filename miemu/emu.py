@@ -13,9 +13,9 @@ from typing import List
 
 from pydantic import BaseModel
 
-from cmfa.fluxomics_data.emu_map import EMUMap, EMUReaction
-from cmfa.fluxomics_data.fluxomics_dataset import FluxomicsDataset
-from cmfa.fluxomics_data.reaction_network import Reaction
+from miemu.fluxomics_data.emu_map import EMUMap, EMUReaction
+from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
+from miemu.fluxomics_data.reaction_network import Reaction
 
 
 class EMUTransition(BaseModel):

@@ -5,10 +5,10 @@ from typing import Dict, List
 import sympy as sp
 from pydantic import BaseModel, field_validator
 
-from cmfa.fluxomics_data.flux_measurement import FluxMeasurement
-from cmfa.fluxomics_data.mid_measurement import MIDMeasurement
-from cmfa.fluxomics_data.reaction_network import ReactionNetwork
-from cmfa.fluxomics_data.tracer import Tracer, TracerExperiment
+from miemu.fluxomics_data.flux_measurement import FluxMeasurement
+from miemu.fluxomics_data.mid_measurement import MIDMeasurement
+from miemu.fluxomics_data.reaction_network import ReactionNetwork
+from miemu.fluxomics_data.tracer import Tracer, TracerExperiment
 
 
 class FluxomicsDataset(BaseModel):
