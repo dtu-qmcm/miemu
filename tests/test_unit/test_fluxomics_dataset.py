@@ -8,11 +8,9 @@ from .test_reaction_network import EXAMPLE_NETWORK_INPUT
 from .test_tracer import EXAMPLE_TRACER_EXPERIMENT_INPUT, EXAMPLE_TRACER_INPUT
 
 EXAMPLE_FLUXOMICS_DATASET_INPUT = {
-    "id": "My fluxomics dataset",
-    "method": "labelling",
     "reaction_network": EXAMPLE_NETWORK_INPUT,
     "tracers": [EXAMPLE_TRACER_INPUT],
-    "tracer_experiments": [EXAMPLE_TRACER_EXPERIMENT_INPUT],
+    "tracer_experiments": {"e1": EXAMPLE_TRACER_EXPERIMENT_INPUT},
     "flux_measurements": [EXAMPLE_FLUX_MEASUREMENT_INPUT],
     "mid_measurements": [EXAMPLE_MID_MEASUREMENT_INPUT],
 }

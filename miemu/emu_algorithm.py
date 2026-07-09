@@ -40,7 +40,7 @@ def decompose_network(
         A EMU map with a set of EMUs and a list of EMU reactions
 
     """
-    MAM = reaction_network.reaction_adjacency_matrix()
+    MAM = reaction_network.reaction_adjacency_matrix
     queue = deque([target_EMU])
     visited = set()
     emu_maps = {}

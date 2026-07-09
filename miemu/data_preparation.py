@@ -57,7 +57,7 @@ def parse_tracer_table(
                 compound=row["met_id"],
                 labelled_atom_positions=set(json.loads(row["atom_ids"])),
                 atom_mdv=json.loads(row["atom_mdv"]),
-                purity=row["enrichment"],
+                purity=row["purity"],
             )
 
         # Update or create TracerExperiment
@@ -230,7 +230,6 @@ def reverse_stoichiometry(stoichiometry):
             if compound_id not in rev_stoichiometry:
                 rev_stoichiometry[compound_id] = {}
             rev_stoichiometry[compound_id][pattern] = -1 * coeff
-    print(rev_stoichiometry)
     return rev_stoichiometry
 
 
@@ -257,7 +256,6 @@ def parse_reaction_table(
 
     for _, row in reaction_table.iterrows():
         stoichiometry, reversible = parse_reaction_equation(str(row["rxn_eqn"]))
-        print(stoichiometry)
         reaction = Reaction(
             id=str(row["rxn_id"]),
             name=str(row["rxn_id"]),
@@ -315,7 +313,6 @@ def load_dataset_from_csv(
     mid_measurements = parse_mid_measurements(mid_measurements_table)
     reaction_network = parse_reaction_table(reactions_table, "a")
     logging.info("Aggregating...")
-    print(flux_measurements)
     FD = FluxomicsDataset(
         reaction_network=reaction_network,
         tracers=tracers,

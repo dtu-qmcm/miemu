@@ -6,12 +6,13 @@ EXAMPLE_TRACER_INPUT = {
     "isotope": "[1,2-13C]glucose",
     "compound": "A",
     "labelled_atom_positions": [2],
+    "atom_mdv": [0, 1],
     "purity": 0.95,
 }
 EXAMPLE_TRACER_EXPERIMENT_INPUT = {
     "experiment_id": "e1",
-    "tracer_id": "[1,2-13C]glucose",
-    "enrichment": 1.0,
+    "tracers": {"[1,2-13C]glucose": EXAMPLE_TRACER_INPUT},
+    "tracer_ratios": {"[1,2-13C]glucose": 1.0},
 }
 
 

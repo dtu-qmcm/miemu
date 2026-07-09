@@ -35,7 +35,7 @@ class Tracer(BaseModel):
         For example, "[0,1]" indicate that there are no unlabeled forms and 100% of the molecules are labeled at the specified positions.
 
     purity: float
-        The purity or enrichment of the tracer, a float between 0 and 1.
+        The purity of the tracer, a float between 0 and 1.
 
     """
 
@@ -121,12 +121,12 @@ class TracerExperiment(BaseModel):
     def add_tracer(self, tracer: Tracer, ratio: float):
         """Add or update a tracer and its enrichment to the experiment."""
         self.tracers[tracer.isotope] = tracer
-        self.tracer_enrichments[tracer.isotope] = ratio
+        self.tracer_ratios[tracer.isotope] = ratio
 
     def update_tracer_enrichment(self, isotope: str, enrichment: float):
-        """Update tracer information."""
-        if isotope in self.tracers:
-            self.tracers[isotope] = enrichment
+        """Update tracer enrichment."""
+        if isotope in self.tracer_ratios:
+            self.tracer_ratios[isotope] = enrichment
         else:
             raise ValueError(f"Tracer {isotope} not found in experiment")
 

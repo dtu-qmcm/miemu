@@ -112,7 +112,7 @@ class ReactionNetwork(BaseModel):
             raise ValueError(f"Missing compounds in the model: {missing}")
         return self
 
-    # @property
+    @property
     def reaction_adjacency_matrix(self: "ReactionNetwork") -> pd.DataFrame:
         """
         Convert ReactionNetwork into an adjacency matrix.
@@ -125,13 +125,11 @@ class ReactionNetwork(BaseModel):
         Returns
         -------
         pd.DataFrame
-            The adjacency matrix representing the reaction network. The row are representing reactants, and columns are products. The value is the reaction id.
+            The adjacency matrix representing the reaction network. The rows
+            are reactants, and columns are products. The value is a list of
+            reaction IDs.
         """
-        # Extract all unique compounds
-        all_compounds = set()
-        for reaction in self.reactions:
-            for cpd in reaction.stoichiometry.keys():
-                all_compounds.add(cpd)
+        # Extract all unique compound-pattern pairs
         ix = pd.MultiIndex.from_tuples(
             set(
                 [
@@ -146,6 +144,9 @@ class ReactionNetwork(BaseModel):
         adj = pd.DataFrame("", index=ix, columns=ix).apply(
             lambda c: c.str.split()
         )
+        # Collect all reaction IDs to detect pre-existing _rev reactions
+        all_rids = {r.id for r in self.reactions}
+
         for reaction in self.reactions:
             rid = reaction.id
             stoich = reaction.stoichiometry
@@ -163,20 +164,26 @@ class ReactionNetwork(BaseModel):
                                 ppat.pattern_string
                             )
                             if len(intersection) > 0:
-                                # if not reaction.reversible:
-                                adj.at[
-                                    (sub, spat.pattern_string),
-                                    (prod, ppat.pattern_string),
-                                ].append(rid)
-                            # else:
-                            #     adj.at[
-                            #         (sub, spat.pattern_string),
-                            #         (prod, ppat.pattern_string),
-                            #     ].append(f"{rid}.fwd")
-                            #     adj.at[
-                            #         (prod, ppat.pattern_string),
-                            #         (sub, spat.pattern_string),
-                            #     ].append(f"{rid}.rev")
+                                if not reaction.reversible:
+                                    adj.at[
+                                        (sub, spat.pattern_string),
+                                        (prod, ppat.pattern_string),
+                                    ].append(rid)
+                                else:
+                                    adj.at[
+                                        (sub, spat.pattern_string),
+                                        (prod, ppat.pattern_string),
+                                    ].append(rid)
+                                    # Only add reverse entry if the _rev
+                                    # reaction doesn't already exist as a
+                                    # separate reaction (e.g. created by
+                                    # data_preparation.parse_reaction_table).
+                                    rev_rid = f"{rid}_rev"
+                                    if rev_rid not in all_rids:
+                                        adj.at[
+                                            (prod, ppat.pattern_string),
+                                            (sub, spat.pattern_string),
+                                        ].append(rev_rid)
 
         return pd.DataFrame(adj)
 

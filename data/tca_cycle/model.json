@@ -4,34 +4,47 @@
         "name": "",
         "reactions": [
             {
-                "id": "v5",
-                "name": "v5",
+                "id": "v4",
+                "name": "v4",
                 "reversible": false,
                 "stoichiometry_input": {
-                    "Suc": {
-                        "abcd": -0.5,
-                        "dcba": -0.5
+                    "AKG": {
+                        "abcde": -1.0
                     },
-                    "Fum": {
-                        "abcd": 0.5,
-                        "dcba": 0.5
+                    "Suc": {
+                        "bcde": 1.0
+                    },
+                    "CO2": {
+                        "a": 1.0
                     }
                 },
                 "flux": null
             },
             {
-                "id": "v1",
-                "name": "v1",
+                "id": "v7",
+                "name": "v7",
                 "reversible": false,
                 "stoichiometry_input": {
-                    "OAC": {
+                    "Asp": {
                         "abcd": -1.0
                     },
-                    "AcCoA": {
-                        "ef": -1.0
+                    "OAA": {
+                        "abcd": 1.0
+                    }
+                },
+                "flux": null
+            },
+            {
+                "id": "v6_rev",
+                "name": "v6_rev",
+                "reversible": false,
+                "stoichiometry_input": {
+                    "Fum": {
+                        "abcd": 0.5,
+                        "dcba": 0.5
                     },
-                    "Cit": {
-                        "dcbfea": 1.0
+                    "OAA": {
+                        "abcd": -1.0
                     }
                 },
                 "flux": null
@@ -54,35 +67,6 @@
                 "flux": null
             },
             {
-                "id": "v6_rev",
-                "name": "v6_rev",
-                "reversible": false,
-                "stoichiometry_input": {
-                    "Fum": {
-                        "abcd": 0.5,
-                        "dcba": 0.5
-                    },
-                    "OAC": {
-                        "abcd": -1.0
-                    }
-                },
-                "flux": null
-            },
-            {
-                "id": "v7",
-                "name": "v7",
-                "reversible": false,
-                "stoichiometry_input": {
-                    "Asp": {
-                        "abcd": -1.0
-                    },
-                    "OAC": {
-                        "abcd": 1.0
-                    }
-                },
-                "flux": null
-            },
-            {
                 "id": "v6",
                 "name": "v6",
                 "reversible": true,
@@ -91,25 +75,8 @@
                         "abcd": -0.5,
                         "dcba": -0.5
                     },
-                    "OAC": {
+                    "OAA": {
                         "abcd": 1.0
-                    }
-                },
-                "flux": null
-            },
-            {
-                "id": "v4",
-                "name": "v4",
-                "reversible": false,
-                "stoichiometry_input": {
-                    "AKG": {
-                        "abcde": -1.0
-                    },
-                    "Suc": {
-                        "bcde": 1.0
-                    },
-                    "CO2": {
-                        "a": 1.0
                     }
                 },
                 "flux": null
@@ -127,21 +94,45 @@
                     }
                 },
                 "flux": null
+            },
+            {
+                "id": "v1",
+                "name": "v1",
+                "reversible": false,
+                "stoichiometry_input": {
+                    "OAA": {
+                        "abcd": -1.0
+                    },
+                    "AcCoA": {
+                        "ef": -1.0
+                    },
+                    "Cit": {
+                        "dcbfea": 1.0
+                    }
+                },
+                "flux": null
+            },
+            {
+                "id": "v5",
+                "name": "v5",
+                "reversible": false,
+                "stoichiometry_input": {
+                    "Suc": {
+                        "abcd": -0.5,
+                        "dcba": -0.5
+                    },
+                    "Fum": {
+                        "abcd": 0.5,
+                        "dcba": 0.5
+                    }
+                },
+                "flux": null
             }
         ],
         "user_compounds": [],
         "compounds": [
             {
-                "id": "Cit",
-                "name": null,
-                "formula": null,
-                "carbon_label": null,
-                "fragment_id": null,
-                "m_z": null,
-                "symmetry": null
-            },
-            {
-                "id": "Asp",
+                "id": "AKG",
                 "name": null,
                 "formula": null,
                 "carbon_label": null,
@@ -159,7 +150,7 @@
                 "symmetry": null
             },
             {
-                "id": "Fum",
+                "id": "Asp",
                 "name": null,
                 "formula": null,
                 "carbon_label": null,
@@ -168,7 +159,25 @@
                 "symmetry": null
             },
             {
-                "id": "AKG",
+                "id": "OAA",
+                "name": null,
+                "formula": null,
+                "carbon_label": null,
+                "fragment_id": null,
+                "m_z": null,
+                "symmetry": null
+            },
+            {
+                "id": "Glu",
+                "name": null,
+                "formula": null,
+                "carbon_label": null,
+                "fragment_id": null,
+                "m_z": null,
+                "symmetry": null
+            },
+            {
+                "id": "Cit",
                 "name": null,
                 "formula": null,
                 "carbon_label": null,
@@ -195,16 +204,7 @@
                 "symmetry": null
             },
             {
-                "id": "Glu",
-                "name": null,
-                "formula": null,
-                "carbon_label": null,
-                "fragment_id": null,
-                "m_z": null,
-                "symmetry": null
-            },
-            {
-                "id": "OAC",
+                "id": "Fum",
                 "name": null,
                 "formula": null,
                 "carbon_label": null,
@@ -235,24 +235,11 @@
                 2
             ],
             "atom_mdv": [
-                0.2,
-                0.8
+                0.0,
+                0.0,
+                1.0
             ],
-            "purity": 0.25
-        },
-        {
-            "isotope": "[U-12C]AcCoA",
-            "compound": "AcCoA",
-            "labelled_atom_positions": [
-                1,
-                2,
-                3
-            ],
-            "atom_mdv": [
-                1.0,
-                0.0
-            ],
-            "purity": 0.5
+            "purity": 1.0
         }
     ],
     "tracer_experiments": {
@@ -270,15 +257,7 @@
                         1.0
                     ],
                     "purity": 1.0
-                }
-            },
-            "tracer_ratios": {
-                "[2-13C]AcCoA": 0.5
-            }
-        },
-        "exp2": {
-            "experiment_id": "exp2",
-            "tracers": {
+                },
                 "[1,2-13C]AcCoA": {
                     "isotope": "[1,2-13C]AcCoA",
                     "compound": "AcCoA",
@@ -287,42 +266,16 @@
                         2
                     ],
                     "atom_mdv": [
-                        0.2,
-                        0.8
-                    ],
-                    "purity": 0.25
-                },
-                "[2-13C]AcCoA": {
-                    "isotope": "[2-13C]AcCoA",
-                    "compound": "AcCoA",
-                    "labelled_atom_positions": [
-                        2
-                    ],
-                    "atom_mdv": [
+                        0.0,
                         0.0,
                         1.0
                     ],
                     "purity": 1.0
-                },
-                "[U-12C]AcCoA": {
-                    "isotope": "[U-12C]AcCoA",
-                    "compound": "AcCoA",
-                    "labelled_atom_positions": [
-                        1,
-                        2,
-                        3
-                    ],
-                    "atom_mdv": [
-                        1.0,
-                        0.0
-                    ],
-                    "purity": 0.5
                 }
             },
             "tracer_ratios": {
-                "[1,2-13C]AcCoA": 0.5,
-                "[2-13C]AcCoA": 0.5,
-                "[U-12C]AcCoA": 0.5
+                "[2-13C]AcCoA": 0.25,
+                "[1,2-13C]AcCoA": 0.25
             }
         }
     },
@@ -387,63 +340,143 @@
     "mid_measurements": [
         {
             "experiment_id": "exp1",
-            "compound_id": "F",
-            "fragment_id": "F1",
+            "compound_id": "Glu",
+            "fragment_id": "Glu_12345",
             "measured_components": [
                 {
                     "mass_isotopomer_id": "0",
-                    "measured_intensity": 0.0001,
-                    "measured_std_dev": 2e-6,
-                    "normalized_intensity": 0.00009999000099990002
+                    "measured_intensity": 0.328,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.328
                 },
                 {
                     "mass_isotopomer_id": "1",
-                    "measured_intensity": 0.8008,
-                    "measured_std_dev": 0.016016,
-                    "normalized_intensity": 0.8007199280071993
+                    "measured_intensity": 0.276,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.276
                 },
                 {
                     "mass_isotopomer_id": "2",
-                    "measured_intensity": 0.1983,
-                    "measured_std_dev": 0.003966,
-                    "normalized_intensity": 0.19828017198280173
+                    "measured_intensity": 0.274,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.274
                 },
                 {
                     "mass_isotopomer_id": "3",
-                    "measured_intensity": 0.0009,
-                    "measured_std_dev": 0.000018,
-                    "normalized_intensity": 0.0008999100089991
+                    "measured_intensity": 0.088,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.088
+                },
+                {
+                    "mass_isotopomer_id": "4",
+                    "measured_intensity": 0.03,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.03
+                },
+                {
+                    "mass_isotopomer_id": "5",
+                    "measured_intensity": 0.004,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.004
                 }
             ]
         },
         {
-            "experiment_id": "exp2",
-            "compound_id": "F",
-            "fragment_id": "F1",
+            "experiment_id": "exp1",
+            "compound_id": "Glu",
+            "fragment_id": "Glu_123",
             "measured_components": [
                 {
                     "mass_isotopomer_id": "0",
-                    "measured_intensity": 0.0002,
-                    "measured_std_dev": 2e-6,
-                    "normalized_intensity": 0.00022678308198208414
+                    "measured_intensity": 0.671,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.671
                 },
                 {
                     "mass_isotopomer_id": "1",
-                    "measured_intensity": 0.7008,
-                    "measured_std_dev": 0.016016,
-                    "normalized_intensity": 0.7946479192652228
+                    "measured_intensity": 0.21,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.21
                 },
                 {
                     "mass_isotopomer_id": "2",
-                    "measured_intensity": 0.18,
-                    "measured_std_dev": 0.003966,
-                    "normalized_intensity": 0.2041047737838757
+                    "measured_intensity": 0.102,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.102
                 },
                 {
                     "mass_isotopomer_id": "3",
-                    "measured_intensity": 0.0009,
-                    "measured_std_dev": 0.000018,
-                    "normalized_intensity": 0.0010205238689193785
+                    "measured_intensity": 0.017,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.017
+                }
+            ]
+        },
+        {
+            "experiment_id": "exp1",
+            "compound_id": "AKG",
+            "fragment_id": "AKG_23",
+            "measured_components": [
+                {
+                    "mass_isotopomer_id": "0",
+                    "measured_intensity": 0.693,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.6936936936936936
+                },
+                {
+                    "mass_isotopomer_id": "1",
+                    "measured_intensity": 0.262,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.2622622622622623
+                },
+                {
+                    "mass_isotopomer_id": "2",
+                    "measured_intensity": 0.044,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.044044044044044044
+                }
+            ]
+        },
+        {
+            "experiment_id": "exp1",
+            "compound_id": "Cit",
+            "fragment_id": "Cit_12345",
+            "measured_components": [
+                {
+                    "mass_isotopomer_id": "0",
+                    "measured_intensity": 0.328,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.328
+                },
+                {
+                    "mass_isotopomer_id": "1",
+                    "measured_intensity": 0.276,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.276
+                },
+                {
+                    "mass_isotopomer_id": "2",
+                    "measured_intensity": 0.274,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.274
+                },
+                {
+                    "mass_isotopomer_id": "3",
+                    "measured_intensity": 0.088,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.088
+                },
+                {
+                    "mass_isotopomer_id": "4",
+                    "measured_intensity": 0.03,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.03
+                },
+                {
+                    "mass_isotopomer_id": "5",
+                    "measured_intensity": 0.004,
+                    "measured_std_dev": 0.01,
+                    "normalized_intensity": 0.004
                 }
             ]
         }
