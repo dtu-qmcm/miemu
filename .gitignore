@@ -2,11 +2,7 @@
 .agent/*
 .github/*
 .claude/*
-# Keep non-raw data out of version control by default
-data/*/*
-!data/raw/*
-!data/test_data/*
-!data/tca_cycle/*
+
 
 # Keep results of model runs out of version control by default
 results/runs/*
