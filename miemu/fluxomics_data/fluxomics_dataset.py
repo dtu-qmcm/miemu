@@ -1,6 +1,7 @@
 """fluxomics_dataset.py includes the classes of a fluxomics dataset."""
 
-from typing import Dict, List
+from pathlib import Path
+from typing import Dict, List, Union
 
 import sympy as sp
 from pydantic import BaseModel, field_validator
@@ -21,35 +22,21 @@ class FluxomicsDataset(BaseModel):
 
     Parameters
     ----------
-    id : str
-        A unique identifier for the fluxomics dataset.
     reaction_network : ReactionNetwork
-        The reaction network model associated with the dataset. This includes
-        details about reactions and compounds involved in the metabolic study.
+        The reaction network model associated with the dataset.
     tracers : List[Tracer]
-        A list of tracers used in the fluxomics experiments. Each tracer is
-        represented with details like tracer ID, compound ID, labeled atom
-        positions, and purity.
-    tracer_experiments : List[TracerExperiment]
-        A list of tracer experiments performed. Each experiment includes
-        details about the experiment ID and the tracers used with their
-        corresponding enrichments.
+        A list of tracers used in the fluxomics experiments.
+    tracer_experiments : Dict[str, TracerExperiment]
+        A dictionary of tracer experiments keyed by experiment ID.
     flux_measurements : List[FluxMeasurement]
-        A list of flux measurements. Each entry in the list represents a
-        measured flux value in the metabolic network, typically obtained
-        from experimental data.
+        A list of flux measurements.
     mid_measurements : List[MIDMeasurement]
         A list of Metabolite Isotopomer Distribution (MID) measurements.
-        Each MID measurement includes details about the metabolite, sample
-        source, and isotopomer distribution.
 
-    Methods
-    -------
-    __repr__
-        Returns a string representation of the fluxomics data.
-
-    load_data()
-        Given a set of data in csv or xlsx, read it into fluxomics data class.
+    Examples
+    --------
+    >>> from miemu import FluxomicsDataset
+    >>> ds = FluxomicsDataset.from_directory("data/tca_cycle")
     """
 
     reaction_network: ReactionNetwork
@@ -82,6 +69,47 @@ class FluxomicsDataset(BaseModel):
             and self.flux_measurements == other.flux_measurements
             and self.mid_measurements == other.mid_measurements
         )
+
+    @classmethod
+    def from_directory(
+        cls, directory: Union[str, Path]
+    ) -> "FluxomicsDataset":
+        """Load a dataset from a directory using conventional file names.
+
+        Auto-discovers ``reactions.csv``, ``tracers.csv``, ``flux.csv``,
+        and ``ms_measurements.csv`` in *directory*.  All files except
+        ``reactions.csv`` are optional.
+
+        Parameters
+        ----------
+        directory : str or Path
+            Path to the data directory.
+
+        Returns
+        -------
+        FluxomicsDataset
+        """
+        from miemu import load_dataset_from_directory
+
+        return load_dataset_from_directory(directory)
+
+    @classmethod
+    def from_json(cls, filename: Union[str, Path]) -> "FluxomicsDataset":
+        """Load a dataset from a previously exported JSON file.
+
+        Parameters
+        ----------
+        filename : str or Path
+            Path to the JSON file (created by
+            :func:`miemu.export_fluxomics_dataset_to_json`).
+
+        Returns
+        -------
+        FluxomicsDataset
+        """
+        from miemu.data_preparation import import_fluxomics_dataset_from_json
+
+        return import_fluxomics_dataset_from_json(filename)
 
     @field_validator("flux_measurements")
     def check_unique_replicates(cls, v) -> List[FluxMeasurement]:

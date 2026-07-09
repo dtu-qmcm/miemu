@@ -50,24 +50,14 @@ Pydantic ≥ 2.0.
 ## Quick start
 
 ```python
-from pathlib import Path
-from miemu.data_preparation import load_dataset_from_csv
-from miemu.fluxomics_data.emu import EMU
-from miemu.emu_algorithm import decompose_network
-from miemu.forward_simulation import forward_simulation
+import miemu
 
-# 1. Load a dataset from CSV
-DATA_DIR = Path("data/tca_cycle")
-ds = load_dataset_from_csv(
-    tracer_file=DATA_DIR / "tracers.csv",
-    flux_measurement_file=DATA_DIR / "flux.csv",
-    mid_measurement_file=DATA_DIR / "ms_measurements.csv",
-    reaction_file=DATA_DIR / "reactions.csv",
-)
+# 1. Load a dataset (auto-discovers CSV files by name)
+ds = miemu.load_dataset("data/tca_cycle")
 
 # 2. Decompose the network from a target EMU
-target = EMU(id="Glu_12345", compound="Glu", atom_number_input="12345")
-emumap = decompose_network(
+target = miemu.EMU(id="Glu_12345", compound="Glu", atom_number_input="12345")
+emumap = miemu.decompose_network(
     target, ds.reaction_network,
     equivalent_emus={
         "Suc": {3: ["123", "234"], 2: ["12", "34"], 1: ["1", "4"]},
@@ -76,10 +66,22 @@ emumap = decompose_network(
 )
 
 # 3. Simulate MIDs from fluxes
-solutions = forward_simulation(ds, emumap, "exp1")
+solutions = miemu.forward_simulation(ds, emumap, "exp1")
 print(solutions["Glu_12345"])
 # [0.354, 0.271, 0.268, 0.077, 0.026, 0.004]
 ```
+
+Loading is flexible — `load_dataset` accepts a directory or a JSON file:
+
+```python
+ds = miemu.load_dataset("data/tca_cycle")              # from directory
+ds = miemu.load_dataset("data/tca_cycle/model.json")   # from JSON
+ds = miemu.FluxomicsDataset.from_directory("data/tca_cycle")  # class method
+```
+
+A directory needs at minimum `reactions.csv`. The files `tracers.csv`,
+`flux.csv`, and `ms_measurements.csv` are optional — whatever is missing
+is simply not loaded.
 
 ## Example data
 
