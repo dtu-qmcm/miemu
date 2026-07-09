@@ -1,0 +1,11 @@
+model,rxn_id,rxn_eqn
+iso-model,v1,A(abc) -> B(abc)
+iso-model,v1_rev,B(abc) -> Aout(abc)
+iso-model,v2,B(abc) <-> C(abc)
+iso-model,v3,C(abc) <-> D(a) + E(bc)
+iso-model,v4,B(abc) <-> F(c) + G(ab)
+iso-model,v5,G(ab) + H() <-> J() + I(ab)
+iso-model,v6,I(ab) <-> E(ab)
+iso-model,v7,D(a) -> Dout(a)
+iso-model,v8,E(ab) -> Eout(ab)
+iso-model,v9,F(a) -> Fout(a)
