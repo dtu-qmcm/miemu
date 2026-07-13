@@ -33,7 +33,7 @@ development = [
 ]
 
 [tool.setuptools]
-packages = ["miemu"]
+packages = ["miemu", "miemu.fluxomics_data"]
 
 [tool.black]
 line-length = 80
