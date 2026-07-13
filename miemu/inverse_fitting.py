@@ -113,6 +113,8 @@ class FitResults:
         simulated_mids: Dict[str, np.ndarray],
         n_free_fluxes: int,
         n_iterations: int,
+        covariance_matrix: Optional[np.ndarray] = None,
+        reaction_ids: Optional[list] = None,
     ):
         self.opt_fluxes = opt_fluxes
         self.opt_objective = opt_objective
@@ -121,13 +123,33 @@ class FitResults:
         self.simulated_mids = simulated_mids
         self.n_free_fluxes = n_free_fluxes
         self.n_iterations = n_iterations
+        self.covariance_matrix = covariance_matrix
+        self.reaction_ids = reaction_ids
+
+    def flux_std(self, reaction_id: str) -> Optional[float]:
+        """Return the standard deviation of a fitted flux."""
+        if self.covariance_matrix is None or self.reaction_ids is None:
+            return None
+        i = self.reaction_ids.index(reaction_id)
+        return float(np.sqrt(self.covariance_matrix[i, i]))
+
+    def flux_confidence_interval(
+        self, reaction_id: str, z: float = 1.96
+    ) -> Optional[tuple]:
+        """Return (lower, upper) confidence interval for a fitted flux."""
+        sd = self.flux_std(reaction_id)
+        if sd is None:
+            return None
+        val = self.opt_fluxes.get(reaction_id, 0.0)
+        return (val - z * sd, val + z * sd)
 
     def __repr__(self):
         return (
             f"<FitResults success={self.success}, "
             f"objective={self.opt_objective:.6f}, "
             f"n_free_fluxes={self.n_free_fluxes}, "
-            f"n_iterations={self.n_iterations}>"
+            f"n_iterations={self.n_iterations}, "
+            f"has_covariance={self.covariance_matrix is not None}>"
         )
 
 
@@ -309,6 +331,19 @@ def fit_fluxes(
         )
         sim_mids[emu_id] = solutions.get(emu_id)
 
+    # --- 9. Estimate covariance ------------------------------------------
+    cov_matrix = estimate_covariance(
+        u_opt=result.x,
+        N=N,
+        rxn_ids=rxn_ids,
+        emumaps=emumaps,
+        dataset=dataset,
+        experiment_id=experiment_id,
+        measured_mids=measured_mids,
+        measured_fluxes=measured_fluxes,
+        fit_measured_fluxes=fit_measured_fluxes,
+    )
+
     return FitResults(
         opt_fluxes=opt_fluxes,
         opt_objective=float(result.fun),
@@ -317,7 +352,131 @@ def fit_fluxes(
         simulated_mids=sim_mids,
         n_free_fluxes=n_free,
         n_iterations=int(result.nit),
+        covariance_matrix=cov_matrix,
+        reaction_ids=rxn_ids,
     )
+
+
+# ---------------------------------------------------------------------------
+# Covariance estimation
+# ---------------------------------------------------------------------------
+
+
+def estimate_covariance(
+    u_opt: np.ndarray,
+    N: np.ndarray,
+    rxn_ids: list,
+    emumaps: list,
+    dataset: FluxomicsDataset,
+    experiment_id: str,
+    measured_mids: dict,
+    measured_fluxes: dict,
+    fit_measured_fluxes: bool = True,
+) -> np.ndarray:
+    """Estimate the covariance matrix of fitted total fluxes.
+
+    Uses the Gauss-Newton approximation:
+
+        H = J^T Σ⁻¹ J
+        Cov(u) = pinv(H)
+        Cov(v) = N @ Cov(u) @ N^T
+
+    where J is the Jacobian of simulated outputs (MIDs + fluxes) w.r.t.
+    free fluxes u, and Σ⁻¹ is the inverse measurement covariance
+    (diagonal from standard deviations).
+
+    Parameters
+    ----------
+    u_opt : np.ndarray
+        Optimal free fluxes (at the solution point).
+    N : np.ndarray
+        Null-space matrix (n_reactions × n_free).
+    rxn_ids : list[str]
+        Reaction IDs (columns of N).
+    emumaps : list of (emu_id, EMUMap)
+        Decomposed EMU networks.
+    dataset : FluxomicsDataset
+    experiment_id : str
+    measured_mids : dict
+        ``{fragment_id: (means, sds)}``
+    measured_fluxes : dict
+        ``{reaction_id: (measured_flux, error)}``
+    fit_measured_fluxes : bool
+
+    Returns
+    -------
+    np.ndarray  (n_reactions × n_reactions)
+        Covariance matrix of total fluxes, indexed by ``rxn_ids``.
+    """
+    n_free = N.shape[1]
+    n_rxns = len(rxn_ids)
+    v_opt = N @ u_opt
+    flux_dict_opt = {rxn_ids[i]: float(v_opt[i]) for i in range(n_rxns)}
+
+    # --- Build Jacobian via central finite differences -------------------
+    # Jacobian rows: MID residuals, then flux residuals
+    # Jacobian cols: free fluxes u
+
+    # Collect all residual indices
+    residual_info = []  # (emu_id, mass_isotopomer_index, sd)
+    for emu_id, (means, sds) in measured_mids.items():
+        for mi in range(len(means)):
+            residual_info.append(("mid", emu_id, mi, sds[mi]))
+
+    if fit_measured_fluxes:
+        for rid in rxn_ids:
+            if rid in measured_fluxes:
+                _, sd = measured_fluxes[rid]
+                residual_info.append(("flux", rid, None, sd))
+
+    n_residuals = len(residual_info)
+    J = np.zeros((n_residuals, n_free))
+
+    # Step size for finite differences
+    h = 1e-6
+
+    for k in range(n_free):
+        u_plus = u_opt.copy()
+        u_minus = u_opt.copy()
+        u_plus[k] += h
+        u_minus[k] -= h
+
+        v_plus = N @ u_plus
+        v_minus = N @ u_minus
+        flux_plus = {rxn_ids[i]: float(v_plus[i]) for i in range(n_rxns)}
+        flux_minus = {rxn_ids[i]: float(v_minus[i]) for i in range(n_rxns)}
+
+        # Simulate MIDs at u_plus and u_minus
+        sim_plus = {}
+        for emu_id, emumap in emumaps:
+            sol = forward_simulation(dataset, emumap, experiment_id, fluxes=flux_plus)
+            sim_plus[emu_id] = sol.get(emu_id)
+
+        sim_minus = {}
+        for emu_id, emumap in emumaps:
+            sol = forward_simulation(dataset, emumap, experiment_id, fluxes=flux_minus)
+            sim_minus[emu_id] = sol.get(emu_id)
+
+        for j, (rtype, rid_or_eid, mi, sd) in enumerate(residual_info):
+            if rtype == "mid":
+                sp = sim_plus.get(rid_or_eid)
+                sm = sim_minus.get(rid_or_eid)
+                if sp is not None and sm is not None and mi < len(sp) and mi < len(sm):
+                    J[j, k] = (sp[mi] - sm[mi]) / (2 * h) / sd
+            elif rtype == "flux":
+                J[j, k] = (flux_plus[rid_or_eid] - flux_minus[rid_or_eid]) / (2 * h) / sd
+
+    # --- Gauss-Newton Hessian and covariance -----------------------------
+    H = J.T @ J  # H = J^T Σ⁻¹ J (already scaled by 1/sd in J)
+    try:
+        cov_u = np.linalg.pinv(H)
+    except np.linalg.LinAlgError:
+        logger.warning("Failed to invert Hessian — covariance not available")
+        return None
+
+    # Map to total-flux space: Cov(v) = N @ Cov(u) @ N^T
+    cov_v = N @ cov_u @ N.T
+    return cov_v
 
 
 # ---------------------------------------------------------------------------
