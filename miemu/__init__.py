@@ -31,7 +31,11 @@ from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 from miemu.fluxomics_data.reaction import Reaction
 from miemu.fluxomics_data.reaction_network import ReactionNetwork
 from miemu.fluxomics_data.tracer import Tracer, TracerExperiment
-from miemu.forward_simulation import forward_simulation
+from miemu.forward_simulation import (
+    Simulator,
+    build_simulator,
+    forward_simulation,
+)
 
 __all__ = [
     "load_dataset",
@@ -40,6 +44,8 @@ __all__ = [
     "import_fluxomics_dataset_from_json",
     "decompose_network",
     "forward_simulation",
+    "build_simulator",
+    "Simulator",
     "EMU",
     "EMUMap",
     "EMUReaction",

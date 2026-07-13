@@ -785,6 +785,64 @@ The following changes would bring JAX into the existing codebase with minimal di
 | NumPyro for Bayesian MFA? | **Yes, long-term.** This is the biggest differentiator vs. FreeFlux. The `cmdstanpy`/`arviz` deps suggest this was always the intent — JAX+NumPyro is a more modern and more differentiable stack than Stan. |
 | Risk? | Moderate. JAX's functional paradigm requires the forward simulation to be refactored into a pure function — but that's the bug fix anyway (the cascade mutation is the current bug). |
 
+### 8.8 Empirical results (the port was done — this is what actually happened)
+
+Sections 8.1–8.7 were written before anyone tried it. The port has since landed
+(`miemu/forward_simulation.py` now runs on `jax.numpy`), so the speculation above can be
+replaced with findings.
+
+**Option C was the right call, and `lambdify(modules='jax')` works.** sympy 1.14 ships a
+`JaxPrinter`. The lambdified A and B matrices trace cleanly under `jit`, `grad`, `vmap`,
+and `jit ∘ vmap ∘ grad`, in float64. No fallback was needed.
+
+**§8.5's "1-line change to `process_matrix`" was wrong, and instructively so.** The real
+blocker was never the *module* argument to `lambdify` — it was that `process_matrix` did
+`float(x.subs(fluxes))`, and `float()` on a JAX tracer raises. Worse, it *runs fine* with
+concrete floats, so a naive `np` → `jnp` swap looks like it works and only fails when you
+try to `jit` it. The fix is structural, not a one-liner: fluxes had to stop entering the
+model through SymPy substitution at all.
+
+**The port's organising idea: split static structure from the traced kernel.**
+
+| Layer | Depends on flux values? | Implementation |
+|---|---|---|
+| EMU decomposition, SymPy A/B construction, the A/B split, substrate MIDs, every array shape | No | pandas + SymPy, run **once** in `build_simulator`. Never traced, and never needs to be. |
+| `A(v)`, `B(v)`, the `Y` cascade, the convolutions, the linear solve | Yes | pure `jax.numpy`, inside `Simulator.simulate` |
+
+This preserves exactly what §8.6 worried about losing: the symbolic matrices are still
+built by SymPy and are still `pprint`-able. Only the *execution* moved to JAX.
+
+**Other findings:**
+
+- **The in-place MID mutations (`mid_vector[0] += ratio`) were a red herring.** They are in
+  `calculate_tracer_mid`, which depends on tracer ratios and purity — never on fluxes. It
+  belongs in the static layer. (It was still converted to `.at[].add()`, so promoting
+  tracer purity to a differentiable parameter later is now a small change.)
+- **`np.linalg.inv` → `jnp.linalg.solve`.** The old `try/except` around `inv` is dead code
+  under JAX: a singular A yields `nan`/`inf` rather than raising, and a traced function
+  cannot branch on its own values. This is a genuine, unrecoverable loss of the old error
+  message; `forward_simulation` callers should check `jnp.isfinite`.
+- **float64 is mandatory and process-global.** The suite asserts MIDs to `atol=1e-10`;
+  float32 cannot reach that across the size cascade. `miemu/_jax.py` sets
+  `jax_enable_x64`, which affects any other JAX code in the same interpreter.
+- **MIDs are homogeneous of degree zero in the fluxes** — `A` and `B` are both linear and
+  homogeneous, so `A(cv)⁻¹B(cv) = A(v)⁻¹B(v)`. Scaling every flux changes nothing. By
+  Euler's theorem this gives `v · ∇f = 0` for any scalar function of the MIDs, which the
+  test suite uses as a closed-form gradient check. It also means a *uniform* flux
+  perturbation is useless for testing gradients — a trap worth knowing about.
+- **Do not sell this as a speedup.** §8.2's "10-100× speedup" does not apply at this scale:
+  the largest matrix in the TCA model is 14×14, where eager JAX is *slower* than numpy
+  (dispatch overhead) and `jit` adds a compile. The win is a **capability** change —
+  `grad` for the inverse fitter, `vmap` for Monte Carlo and HMC — not latency.
+
+**What is still not JAX-compatible, by design:** `decompose_network`,
+`create_emu_stoichiometry_matrix`, and `process_and_split_matrix` remain pandas + SymPy and
+can never be traced. That is correct — they depend only on the network topology, so they
+belong outside the trace, and keeping them symbolic is what preserves the inspectability
+§8.6 rates as the project's differentiator.
+
+Evidence: `tests/test_integration/test_jax_compatibility.py`.
+
 ---
 
 ## 9. Appendix: Quick File Reference
