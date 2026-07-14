@@ -115,6 +115,7 @@ class FitResults:
         n_iterations: int,
         covariance_matrix: Optional[np.ndarray] = None,
         reaction_ids: Optional[list] = None,
+        all_objectives: Optional[list] = None,
     ):
         self.opt_fluxes = opt_fluxes
         self.opt_objective = opt_objective
@@ -125,6 +126,7 @@ class FitResults:
         self.n_iterations = n_iterations
         self.covariance_matrix = covariance_matrix
         self.reaction_ids = reaction_ids
+        self.all_objectives = all_objectives
 
     def flux_std(self, reaction_id: str) -> Optional[float]:
         """Return the standard deviation of a fitted flux."""
@@ -143,12 +145,30 @@ class FitResults:
         val = self.opt_fluxes.get(reaction_id, 0.0)
         return (val - z * sd, val + z * sd)
 
+    def is_global_optimum(self, tol: float = 0.01) -> Optional[bool]:
+        """Check if the optimum is likely global.
+
+        Returns True if all multi-start runs converged to the same
+        objective (within ``tol`` relative tolerance).  Returns None
+        if multi-start was not used (``all_objectives`` is None).
+        """
+        if self.all_objectives is None or len(self.all_objectives) <= 1:
+            return None
+        objs = np.array(self.all_objectives)
+        best = objs.min()
+        if best < 1e-12:
+            # Near-zero objective: check absolute tolerance
+            return bool(np.all(objs < 1e-6))
+        return bool(np.all(np.abs(objs - best) / best < tol))
+
     def __repr__(self):
+        n_starts = len(self.all_objectives) if self.all_objectives else 1
         return (
             f"<FitResults success={self.success}, "
             f"objective={self.opt_objective:.6f}, "
             f"n_free_fluxes={self.n_free_fluxes}, "
             f"n_iterations={self.n_iterations}, "
+            f"n_starts={n_starts}, "
             f"has_covariance={self.covariance_matrix is not None}>"
         )
 
@@ -161,8 +181,12 @@ def fit_fluxes(
     flux_bounds: Optional[Dict[str, Tuple[float, float]]] = None,
     fit_measured_fluxes: bool = True,
     ini_fluxes: Optional[Dict[str, float]] = None,
+    n_starts: int = 1,
+    random_seed: Optional[int] = None,
     tol: float = 1e-6,
     max_iters: int = 400,
+    scale_variables: bool = False,
+    compute_covariance: bool = True,
 ) -> FitResults:
     """Fit metabolic fluxes to measured MIDs and fluxes via SLSQP.
 
@@ -170,6 +194,13 @@ def fit_fluxes(
     ``v_total = N @ u`` where ``N`` spans the null space of the
     stoichiometric matrix, ensuring stoichiometric consistency
     automatically.
+
+    Multi-start optimization: when ``n_starts > 1``, the optimizer is
+    run from ``n_starts`` random initial points.  The best result
+    (lowest objective) is returned, and ``all_objectives`` on the
+    result records every start's objective — if all converge to the
+    same value, the optimum is likely global (see
+    :meth:`FitResults.is_global_optimum`).
 
     Parameters
     ----------
@@ -190,11 +221,33 @@ def fit_fluxes(
         Whether to include flux measurements in the objective.
     ini_fluxes : dict, optional
         Initial guess ``{reaction_id: value}``.  If None, uses measured
-        fluxes.
+        fluxes.  When ``n_starts > 1``, additional starts use random
+        perturbations around this baseline.
+    n_starts : int
+        Number of optimization runs from different initial points.
+        Default: 1 (single run).  Use 5-20 for better global coverage.
+    random_seed : int, optional
+        Seed for reproducible random starts.
     tol : float
         Solver tolerance.
     max_iters : int
-        Maximum solver iterations.
+        Maximum solver iterations per run.
+    scale_variables : bool
+        Non-dimensionalize the free-flux variables before optimizing
+        (``u = col_scale * z`` with ``col_scale`` set to the baseline
+        magnitude).  Helps badly-conditioned problems: when the fluxes are
+        tiny (~1e-2) but a flux measurement weight is huge (~1e8), an
+        unscaled single start stalls at a wrong point whereas a scaled single
+        warm start reaches the true optimum.  Trade-off: on well-conditioned
+        models the scaled optimizer lets a far multi-start restart stick in a
+        bad basin (weakening :meth:`FitResults.is_global_optimum`), so this is
+        opt-in.  Default False; set True (typically with ``n_starts=1`` and a
+        good ``ini_fluxes``) for stiff/ill-conditioned systems.
+    compute_covariance : bool
+        Estimate the flux covariance matrix at the solution (Gauss-Newton,
+        via finite differences).  This is the dominant cost of a single
+        fit, so Monte Carlo loops that only need the point estimate should
+        pass ``False``.  Default True.
 
     Returns
     -------
@@ -238,13 +291,19 @@ def fit_fluxes(
         v_total = N @ u
         flux_dict = {rxn_ids[i]: float(v_total[i]) for i in range(n_rxns)}
 
-        # Forward simulation for each target EMU
+        # Forward simulation for each target EMU.  A trial flux vector can
+        # make the EMU balance matrix singular (e.g. zero total influx into a
+        # node); return a large finite penalty so the optimizer steers away
+        # instead of crashing.
         sim_mids = {}
-        for emu_id, emumap in emumaps:
-            solutions = forward_simulation(
-                dataset, emumap, experiment_id, fluxes=flux_dict
-            )
-            sim_mids[emu_id] = solutions.get(emu_id)
+        try:
+            for emu_id, emumap in emumaps:
+                solutions = forward_simulation(
+                    dataset, emumap, experiment_id, fluxes=flux_dict
+                )
+                sim_mids[emu_id] = solutions.get(emu_id)
+        except (np.linalg.LinAlgError, ValueError):
+            return 1e12
 
         # MID residuals (weighted by inverse std)
         obj_val = 0.0
@@ -293,35 +352,81 @@ def fit_fluxes(
                 }
             )
 
-    # --- 6. Initial guess ------------------------------------------------
+    # --- 6. Initial guess generation -------------------------------------
     if ini_fluxes is not None:
-        v_ini = np.array(
+        v_base = np.array(
             [ini_fluxes.get(rid, 0.0) for rid in rxn_ids]
         )
     else:
-        v_ini = np.array(
+        v_base = np.array(
             [measured_fluxes.get(rid, (0.0, 1.0))[0] for rid in rxn_ids]
         )
-    # Map to free-flux space: u = pinv(N) @ v
-    u_ini = pinv(N) @ v_ini
+    u_base = pinv(N) @ v_base  # map to free-flux space
 
-    # Bounds on free fluxes: (-inf, inf) — the non-negativity of v_total
-    # is enforced by constraints.  But for stability, use a wide range.
+    # Bounds on free fluxes
     bounds = [(-1e3, 1e3)] * n_free
 
-    # --- 7. Solve --------------------------------------------------------
-    logger.info("Starting SLSQP optimization...")
-    result = minimize(
-        objective,
-        u_ini,
-        method="SLSQP",
-        bounds=bounds,
-        constraints=constraints,
-        options={"maxiter": max_iters, "ftol": tol, "disp": False},
-    )
+    # --- Variable scaling -------------------------------------------------
+    # Optimize over z = u / col_scale so the decision variables are ~O(1).
+    # Without this, the tiny fluxes (~1e-2) combined with the huge flux
+    # measurement weight (~1e8) leave SLSQP too badly conditioned to reach
+    # the optimum from a single start.
+    if scale_variables:
+        col_scale = np.maximum(np.abs(u_base), 1e-3)
+    else:
+        col_scale = np.ones(n_free)
+
+    def objective_z(z):
+        return objective(col_scale * z)
+
+    def _to_z_constraint(c):
+        fun = c["fun"]
+        return {"type": c["type"], "fun": lambda z, fun=fun: fun(col_scale * z)}
+
+    constraints_z = [_to_z_constraint(c) for c in constraints]
+    bounds_z = [(lo / col_scale[i], hi / col_scale[i]) for i, (lo, hi) in enumerate(bounds)]
+
+    # Generate initial guesses for multi-start in free-flux (u) space, then
+    # map to scaled space for the solve.  Perturbing in u-space keeps the
+    # multi-start distribution identical whether or not scaling is on (so
+    # scale_variables=False exactly reproduces the unscaled optimizer).
+    rng = np.random.default_rng(random_seed)
+    u_starts = [u_base.copy()]  # first start = baseline
+    for _ in range(n_starts - 1):
+        # Random perturbation: scale relative to the baseline magnitude.
+        scale = max(np.abs(u_base).max(), 0.1)
+        u_starts.append(u_base + rng.normal(0, 0.5 * scale, size=n_free))
+    z_starts = [u0 / col_scale for u0 in u_starts]
+
+    # --- 7. Solve (multi-start) -----------------------------------------
+    all_results = []
+    all_objectives = []
+    all_u = []
+    logger.info(f"Starting SLSQP optimization ({n_starts} start{'s' if n_starts > 1 else ''})...")
+
+    for start_idx, z_ini in enumerate(z_starts):
+        result = minimize(
+            objective_z,
+            z_ini,
+            method="SLSQP",
+            bounds=bounds_z,
+            constraints=constraints_z,
+            options={"maxiter": max_iters, "ftol": tol, "disp": False},
+        )
+        all_results.append(result)
+        all_objectives.append(float(result.fun))
+        all_u.append(col_scale * result.x)  # back to free-flux space
+        if n_starts > 1:
+            logger.info(f"  Start {start_idx+1}/{n_starts}: objective={result.fun:.6f}, success={result.success}")
+
+    # Pick the best (lowest objective)
+    best_idx = int(np.argmin(all_objectives))
+    result = all_results[best_idx]
+    u_opt = all_u[best_idx]
+    logger.info(f"Best start: {best_idx+1}, objective={result.fun:.6f}")
 
     # --- 8. Collect results ----------------------------------------------
-    v_opt = N @ result.x
+    v_opt = N @ u_opt
     opt_fluxes = {rxn_ids[i]: float(v_opt[i]) for i in range(n_rxns)}
 
     sim_mids = {}
@@ -332,17 +437,20 @@ def fit_fluxes(
         sim_mids[emu_id] = solutions.get(emu_id)
 
     # --- 9. Estimate covariance ------------------------------------------
-    cov_matrix = estimate_covariance(
-        u_opt=result.x,
-        N=N,
-        rxn_ids=rxn_ids,
-        emumaps=emumaps,
-        dataset=dataset,
-        experiment_id=experiment_id,
-        measured_mids=measured_mids,
-        measured_fluxes=measured_fluxes,
-        fit_measured_fluxes=fit_measured_fluxes,
-    )
+    if compute_covariance:
+        cov_matrix = estimate_covariance(
+            u_opt=u_opt,
+            N=N,
+            rxn_ids=rxn_ids,
+            emumaps=emumaps,
+            dataset=dataset,
+            experiment_id=experiment_id,
+            measured_mids=measured_mids,
+            measured_fluxes=measured_fluxes,
+            fit_measured_fluxes=fit_measured_fluxes,
+        )
+    else:
+        cov_matrix = None
 
     return FitResults(
         opt_fluxes=opt_fluxes,
@@ -354,6 +462,7 @@ def fit_fluxes(
         n_iterations=int(result.nit),
         covariance_matrix=cov_matrix,
         reaction_ids=rxn_ids,
+        all_objectives=all_objectives if n_starts > 1 else None,
     )
 
 
@@ -446,16 +555,25 @@ def estimate_covariance(
         flux_plus = {rxn_ids[i]: float(v_plus[i]) for i in range(n_rxns)}
         flux_minus = {rxn_ids[i]: float(v_minus[i]) for i in range(n_rxns)}
 
-        # Simulate MIDs at u_plus and u_minus
-        sim_plus = {}
-        for emu_id, emumap in emumaps:
-            sol = forward_simulation(dataset, emumap, experiment_id, fluxes=flux_plus)
-            sim_plus[emu_id] = sol.get(emu_id)
+        # Simulate MIDs at u_plus and u_minus.  A finite-difference step can
+        # land on a near-singular EMU system; if so, leave this column of the
+        # Jacobian at zero (that free-flux direction is treated as having no
+        # resolvable sensitivity → larger variance via the pinv, which is the
+        # honest outcome for an unresolvable direction) rather than crash.
+        try:
+            sim_plus = {}
+            for emu_id, emumap in emumaps:
+                sol = forward_simulation(dataset, emumap, experiment_id, fluxes=flux_plus)
+                sim_plus[emu_id] = sol.get(emu_id)
 
-        sim_minus = {}
-        for emu_id, emumap in emumaps:
-            sol = forward_simulation(dataset, emumap, experiment_id, fluxes=flux_minus)
-            sim_minus[emu_id] = sol.get(emu_id)
+            sim_minus = {}
+            for emu_id, emumap in emumaps:
+                sol = forward_simulation(dataset, emumap, experiment_id, fluxes=flux_minus)
+                sim_minus[emu_id] = sol.get(emu_id)
+        except (np.linalg.LinAlgError, ValueError):
+            logger.warning(f"Covariance: singular EMU solve for free-flux {k}; "
+                           "Jacobian column left at zero")
+            continue
 
         for j, (rtype, rid_or_eid, mi, sd) in enumerate(residual_info):
             if rtype == "mid":
