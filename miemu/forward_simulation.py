@@ -191,13 +191,44 @@ def process_matrix(matrix_df: pd.DataFrame, fluxes: dict) -> np.ndarray:
     return processed_matrix.to_numpy(dtype=float)
 
 
-def solve_matrix(matrix_A, matrix_B, Y):
-    """Return the MID of each emu given the A and B matrices."""
+def solve_matrix(matrix_A, matrix_B, Y, tol=1e-6):
+    """Return the MID of each EMU given the A and B matrices.
+
+    Solves ``X = A⁻¹ B Y`` where each row of ``X`` is a product EMU's MID.
+
+    The EMU balance is constructed so that ``A·1 = B·1`` for every node (the
+    diagonal of ``A`` is the negative row-sum of the other entries), and each
+    input MID (row of ``Y``) sums to 1.  Consequently every solved row is
+    guaranteed to sum to 1 and be non-negative *analytically* — regardless of
+    whether the fluxes are stoichiometrically balanced.  So in normal
+    operation the clean-up below is a no-op removing only numerical dust.
+
+    A row that deviates beyond ``tol`` (a negative entry below ``-tol`` or a
+    sum differing from 1 by more than ``tol``) is not dust: it means ``A`` was
+    near-singular (extreme / degenerate fluxes).  ``tol=1e-6`` is far below
+    any measurable MID level yet orders of magnitude above the ~1e-8 negatives
+    an ill-conditioned-but-usable solve produces.  Rather than silently clip a
+    genuinely garbage result into a plausible-looking MID, we raise so the
+    caller (the fitter objective / Monte Carlo loop) can penalize or skip it.
+    """
     try:
         inverse = np.linalg.inv(matrix_A)
-    except:
+    except np.linalg.LinAlgError:
         raise ValueError("Cannot find inverse of A matrix")
-    return inverse @ matrix_B @ Y
+    result = inverse @ matrix_B @ Y
+
+    for i in range(result.shape[0]):
+        row = result[i]
+        if row.min() < -tol or abs(row.sum() - 1.0) > tol:
+            raise ValueError(
+                f"EMU row {i}: ill-conditioned EMU solve "
+                f"(min={row.min():.2e}, sum={row.sum():.6f}); "
+                f"fluxes are likely degenerate/near-singular"
+            )
+        # Remove floating-point dust and renormalize to a clean distribution.
+        row = np.clip(row, 0.0, None)
+        result[i] = row / row.sum()
+    return result
 
 
 def create_mid_matrix(
