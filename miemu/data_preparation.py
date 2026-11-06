@@ -184,7 +184,7 @@ def parse_reaction_equation(
 
     stoichiometry = {}
     # Define the regex pattern for parsing
-    pattern = r"(\d*\.*\d*)\**([A-Za-z0-9]+)(\(([^)]*)\))*"
+    pattern = r"(\d*\.*\d*)\**([A-Za-z0-9_]+)(\(([^)]*)\))*"
     lhs, rhs = re.split("<->|->", equation)
 
     # Function to parse each side of the equation
@@ -252,13 +252,41 @@ def parse_reaction_table(
     ReactionNetwork
         A reaction network that consists of reactions and compounds.
     """
+    equations = {
+        str(row["rxn_id"]): str(row["rxn_eqn"])
+        for _, row in reaction_table.iterrows()
+    }
+    return build_reaction_network(equations, network_id, network_name)
+
+
+def build_reaction_network(
+    equations: dict[str, str],
+    network_id: str,
+    network_name: str = "",
+) -> ReactionNetwork:
+    """
+    Build a reaction network from atom mapping equations.
+
+    Parameters
+    ----------
+    equations : dict[str, str]
+        Each reaction's equation, keyed by reaction id, in the format of a
+        reactions file's `rxn_eqn` column, e.g.
+        `"fdp_c(abcdef) <-> dhap_c(abc) + g3p_c(def)"`. A reversible reaction
+        becomes two irreversible ones, `id` and `id_rev`.
+
+    Returns
+    -------
+    ReactionNetwork
+        A reaction network that consists of reactions and compounds.
+    """
     reactions_set: Set[Reaction] = set()
 
-    for _, row in reaction_table.iterrows():
-        stoichiometry, reversible = parse_reaction_equation(str(row["rxn_eqn"]))
+    for reaction_id, equation in equations.items():
+        stoichiometry, reversible = parse_reaction_equation(equation)
         reaction = Reaction(
-            id=str(row["rxn_id"]),
-            name=str(row["rxn_id"]),
+            id=reaction_id,
+            name=reaction_id,
             stoichiometry_input=stoichiometry,
             reversible=reversible,
         )
@@ -268,17 +296,23 @@ def parse_reaction_table(
         if reversible == True:
             reversed_stoichiometry = reverse_stoichiometry(stoichiometry)
             reaction_rev = Reaction(
-                id=f"{row['rxn_id']}_rev",
-                name=f"{row['rxn_id']}_rev",
+                id=f"{reaction_id}_rev",
+                name=f"{reaction_id}_rev",
                 stoichiometry_input=reversed_stoichiometry,
                 reversible=False,
             )
             reactions_set.add(reaction_rev)
 
+    compounds = {
+        Compound(id=compound_id)
+        for reaction in reactions_set
+        for compound_id in reaction.stoichiometry
+    }
     return ReactionNetwork(
         id=network_id,
         name=network_name,
         reactions=reactions_set,
+        compounds=compounds,
     )
 
 
