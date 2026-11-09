@@ -21,25 +21,33 @@ from pathlib import Path
 from typing import Optional, Union
 
 from miemu.data_preparation import (
+    build_reaction_network,
     export_fluxomics_dataset_to_json,
     import_fluxomics_dataset_from_json,
     load_dataset_from_csv,
 )
 from miemu.emu_algorithm import decompose_network
+from miemu.emu_network import EMUNetwork, build_emu_network
 from miemu.fluxomics_data.emu import EMU, EMUMap, EMUReaction
 from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 from miemu.fluxomics_data.reaction import Reaction
 from miemu.fluxomics_data.reaction_network import ReactionNetwork
 from miemu.fluxomics_data.tracer import Tracer, TracerExperiment
 from miemu.forward_simulation import forward_simulation
+from miemu.stationary import get_mid, simulate_stationary
 
 __all__ = [
     "load_dataset",
     "load_dataset_from_csv",
     "export_fluxomics_dataset_to_json",
     "import_fluxomics_dataset_from_json",
+    "build_reaction_network",
     "decompose_network",
+    "build_emu_network",
     "forward_simulation",
+    "simulate_stationary",
+    "get_mid",
+    "EMUNetwork",
     "EMU",
     "EMUMap",
     "EMUReaction",
