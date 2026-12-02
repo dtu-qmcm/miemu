@@ -9,12 +9,14 @@ For the original paper see here:
 
 """
 
+import math
 from typing import Dict, List
 
 import numpy as np
 import pandas as pd
 import sympy as sp
 
+from miemu.fluxomics_data.emu import parse_atom_positions
 from miemu.fluxomics_data.flux_measurement import FluxMeasurement
 from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 
@@ -261,7 +263,7 @@ def create_mid_matrix(
         compound, _, atom_pos = emu.rpartition("_")
         # Check if this EMU's compound has a tracer defined
         if compound in tracer_experiment.get_compounds():
-            positions = set(map(int, atom_pos))
+            positions = set(parse_atom_positions(atom_pos))
             mid = calculate_tracer_mid(compound, positions, tracer_experiment)
         elif emu in emu_mid:
             mid = emu_mid[emu]
@@ -301,10 +303,14 @@ def calculate_tracer_mid(compound, positions, tracer_experiment) -> np.array:
     Calculate the MID vector for a specific EMU based on a list of tracers.
 
     For each tracer matching the compound, count how many of the EMU's
-    atom positions are labeled by that tracer.  The MID contribution is a
-    delta at the corresponding mass-isotopomer, scaled by the tracer ratio
-    and purity.  The remaining (unlabeled) fraction of the substrate
-    contributes to M+0.
+    atom positions (``k``) are labeled by that tracer.  ``purity`` is the
+    per-atom isotopic purity: each of those ``k`` positions is independently
+    labeled with probability ``purity``, so the tracer contributes a
+    binomial distribution ``Binomial(k, purity)`` over M+0..M+k, scaled by
+    the tracer ratio (the same convention as FreeFlux's
+    ``get_substrate_MDV``).  With ``purity == 1`` this reduces to a delta at
+    M+k.  The remaining (unlabeled) fraction of the substrate contributes to
+    M+0.  Natural isotope abundance is not modelled.
 
     Parameters
     ----------
@@ -334,14 +340,17 @@ def calculate_tracer_mid(compound, positions, tracer_experiment) -> np.array:
         # How many of the EMU's atoms are labeled by this tracer?
         labeled_in_emu = len(positions & tracer.labelled_atom_positions)
 
-        if labeled_in_emu == 0:
-            # Tracer doesn't label any atoms in this EMU → contributes to M+0
-            mid_vector[0] += ratio
-        else:
-            # With probability `purity`, the labeled atoms are actually labeled
-            mid_vector[labeled_in_emu] += ratio * tracer.purity
-            # With probability (1 - purity), they are unlabeled
-            mid_vector[0] += ratio * (1 - tracer.purity)
+        # Each labeled position is 13C with probability `purity`,
+        # independently: P(M+j) = C(k, j) p^j (1-p)^(k-j).  For k == 0 the
+        # tracer only contributes to M+0.
+        p = tracer.purity
+        for j in range(labeled_in_emu + 1):
+            mid_vector[j] += (
+                ratio
+                * math.comb(labeled_in_emu, j)
+                * p**j
+                * (1 - p) ** (labeled_in_emu - j)
+            )
 
     # Add unlabeled substrate portion (1 - total_ratio)
     unlabeled_portion = 1.0 - total_ratio

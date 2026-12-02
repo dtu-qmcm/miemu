@@ -23,12 +23,18 @@ class MIDMeasurementComponent(BaseModel):
     ----------
     mass_isotopomer_id : str
         Identifier of the mass isotopomer. It represents the mass shift due to isotopic labeling.
-    measured_intensity : PositiveFloat
-        The measured intensity (abundance) of the mass isotopomer.
+    measured_intensity : NonNegativeFloat
+        The measured intensity (abundance) of the mass isotopomer.  Zero is
+        allowed (e.g. an M+n that was not detected).
     measured_std_dev : PositiveFloat
-        The standard deviation of the measured intensity.
-    normalized_intensity : PositiveFloat
+        The standard deviation of the measured intensity, in the same units
+        as ``measured_intensity``.
+    normalized_intensity : NonNegativeFloat
         The normalized intensity of the mass isotopomer, calculated as a proportion of the total intensity of all isotopomers.
+    normalized_std_dev : NonNegativeFloat
+        ``measured_std_dev`` rescaled by the same total as
+        ``normalized_intensity`` (first-order approximation that ignores the
+        uncertainty of the total).  This is the weight used when fitting.
 
     Methods
     -------
@@ -38,9 +44,10 @@ class MIDMeasurementComponent(BaseModel):
     """
 
     mass_isotopomer_id: str
-    measured_intensity: PositiveFloat
+    measured_intensity: NonNegativeFloat
     measured_std_dev: PositiveFloat
     normalized_intensity: NonNegativeFloat = 0
+    normalized_std_dev: NonNegativeFloat = 0
 
     def __repr__(self):
         """Return a string representation of each isotopomer measurement."""
@@ -81,6 +88,9 @@ class MIDMeasurement(BaseModel):
         Identifier of the compound for which the MID is measured.
     fragment_id : str
         Identifier of the fragment of the compound measured.
+    replicate : int
+        Replicate number.  Each replicate is a separate measurement with its
+        own complete set of mass isotopomers (default 1).
     measured_components : List[MIDMeasurementComponent]
         A list of MIDMeasurementComponent instances representing individual
         mass isotopomers and their measured properties.
@@ -98,6 +108,7 @@ class MIDMeasurement(BaseModel):
     experiment_id: str
     compound_id: str
     fragment_id: str
+    replicate: int = 1
     measured_components: List[MIDMeasurementComponent] = Field(
         default_factory=list
     )
@@ -110,13 +121,34 @@ class MIDMeasurement(BaseModel):
         return (
             f"<MIDMeasurement experiment_id={self.experiment_id}, "
             f"compound_id={self.compound_id}, fragment_id={self.fragment_id}, "
+            f"replicate={self.replicate}, "
             f"measured_components=[{components_repr}]>"
         )
 
     @field_validator("measured_components")
     def normalize_components(cls, v: List[MIDMeasurementComponent]):
-        """Ensure all the components are normalized."""
+        """Normalize the components to sum to 1 and check for duplicates.
+
+        Each mass isotopomer may appear only once per measurement; duplicates
+        usually mean that several replicates were merged into one
+        measurement.
+        """
+        if not v:
+            return v
+        ids = [comp.mass_isotopomer_id for comp in v]
+        duplicates = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicates:
+            raise ValueError(
+                f"Duplicate mass isotopomer(s) {duplicates} in one MID "
+                "measurement. Give each replicate its own measurement "
+                "(e.g. via the 'measurement_replicate' column)."
+            )
         total = sum(component.measured_intensity for component in v)
+        if total <= 0:
+            raise ValueError(
+                "MID measurement has zero total intensity; cannot normalize."
+            )
         for comp in v:
             comp.normalized_intensity = comp.measured_intensity / total
+            comp.normalized_std_dev = comp.measured_std_dev / total
         return v

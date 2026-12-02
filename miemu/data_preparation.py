@@ -113,9 +113,14 @@ def parse_mid_measurements(
     """
     Load MID measurements from a CSV file.
 
+    Rows are grouped into one :class:`MIDMeasurement` per
+    (experiment, compound, fragment, replicate).  The replicate is read from
+    the optional ``measurement_replicate`` column (default 1), so replicate
+    MIDs stay separate instead of being merged into one vector.
+
     Parameters
     ----------
-    file_path : pd.DataFrame
+    measurements_table : pd.DataFrame
         Result of running pd.read_csv against a suitable table, e.g.
         https://github.com/dtu-qmcm/emu/blob/main/data/test_data/ms_measurements.csv
 
@@ -126,16 +131,21 @@ def parse_mid_measurements(
     """
     out = list()
     measurements_dict = dict()
+    has_replicates = "measurement_replicate" in measurements_table.columns
     for _, row in measurements_table.iterrows():
         experiment_id = row["experiment_id"]
         compound_id = row["met_id"]
         fragment_id = row["ms_id"]
-        key = (experiment_id, compound_id, fragment_id)
+        replicate = 1
+        if has_replicates and not pd.isna(row["measurement_replicate"]):
+            replicate = int(row["measurement_replicate"])
+        key = (experiment_id, compound_id, fragment_id, replicate)
         if key not in measurements_dict.keys():
             measurements_dict[key] = {
                 "experiment_id": experiment_id,
                 "compound_id": compound_id,
                 "fragment_id": fragment_id,
+                "replicate": replicate,
                 "measured_components": [],
             }
         measurements_dict[key]["measured_components"].append(
@@ -150,11 +160,34 @@ def parse_mid_measurements(
     return out
 
 
+# One term of a reaction side: optional coefficient, compound ID, optional
+# atom pattern.  The coefficient must be separated from the compound by '*'
+# or whitespace ("0.5*Suc", "2 A"), so compound IDs may start with a digit
+# ("2pg", "13dpg").  Compound IDs are word characters, so underscores are
+# allowed ("glc__D", "g6p_c").
+_REACTION_TERM_RE = re.compile(
+    r"^(?:(?P<coeff>\d+(?:\.\d*)?|\.\d+)\s*(?:\*\s*|\s+))?"
+    r"(?P<compound>\w+)"
+    r"\s*(?:\((?P<atoms>[^()]*)\))?$"
+)
+
+
 def parse_reaction_equation(
     equation: str,
 ) -> Tuple[Dict[str, Dict[str, float]], bool]:
     """
     Parse a reaction equation into a dictionary combining stoichiometry and atom transitions.
+
+    The format is ``<side> -> <side>`` (irreversible) or ``<side> <-> <side>``
+    (reversible), where each side is a ``+``-separated list of terms
+    ``[coefficient*]Compound(atoms)``, for example
+    ``0.5*Suc(abcd) + 0.5*Suc(dcba) -> 0.5*Fum(abcd) + 0.5*Fum(dcba)``.
+
+    * Compound IDs may contain letters, digits and underscores.
+    * A coefficient must be separated from the compound by ``*`` or a space.
+    * ``Compound()`` or a bare ``Compound`` has no tracked atoms.
+    * The right-hand side may be empty for a sink (outflow) reaction,
+      e.g. ``B(abc) ->``.
 
     Parameters
     ----------
@@ -163,52 +196,54 @@ def parse_reaction_equation(
 
     Returns
     -------
-    Tuple[Dict[str, Dict[Tuple[int, ...], float]], bool]
+    Tuple[Dict[str, Dict[str, float]], bool]
         A tuple containing:
-        - A dictionary mapping compounds to another dictionary with tuples of atom transitions
-          and stoichiometric coefficients.
+        - A dictionary mapping compounds to another dictionary with atom
+          patterns (e.g. ``"abc"``) and stoichiometric coefficients
+          (negative for reactants).
         - A boolean indicating if the reaction is reversible.
+
+    Raises
+    ------
+    ValueError
+        If the direction is missing or a term cannot be parsed.
     """
-    # Remove spaces and identify the reaction direction
-    equation = equation.replace(" ", "")
     if "<->" in equation:
-        lhs, rhs = equation.split("<->")
+        lhs, rhs = equation.split("<->", 1)
         reversible = True
     elif "->" in equation:
-        lhs, rhs = equation.split("->")
+        lhs, rhs = equation.split("->", 1)
         reversible = False
     else:
         raise ValueError(
-            "Invalid reaction equation format, the direction is missing."
+            f"Invalid reaction equation '{equation}': the direction "
+            "('->' or '<->') is missing."
         )
 
-    stoichiometry = {}
-    # Define the regex pattern for parsing
-    pattern = r"(\d*\.*\d*)\**([A-Za-z0-9]+)(\(([^)]*)\))*"
-    lhs, rhs = re.split("<->|->", equation)
+    stoichiometry: Dict[str, Dict[str, float]] = {}
 
-    # Function to parse each side of the equation
     def parse_side(side: str, sign: int):
-        for match in re.finditer(pattern, side):
-            coeff_str, compound_id, _, atom_transition = match.groups()
-            coeff = float(coeff_str) if coeff_str else 1.0
+        if not side.strip():
+            return
+        for term in side.split("+"):
+            term = term.strip()
+            match = _REACTION_TERM_RE.match(term)
+            if match is None:
+                raise ValueError(
+                    f"Cannot parse term '{term}' in reaction equation "
+                    f"'{equation}'. Expected '[coefficient*]Compound(atoms)', "
+                    "e.g. '0.5*Suc(abcd)'."
+                )
+            coeff = float(match["coeff"]) if match["coeff"] else 1.0
+            atoms = (match["atoms"] or "").replace(" ", "")
+            compound_stoich = stoichiometry.setdefault(match["compound"], {})
+            compound_stoich[atoms] = compound_stoich.get(atoms, 0.0) + coeff * sign
 
-            if compound_id not in stoichiometry:
-                stoichiometry[compound_id] = {}
-
-            if atom_transition not in stoichiometry[compound_id]:
-                stoichiometry[compound_id][atom_transition] = 0
-            elif atom_transition == ():
-                if atom_transition == None:
-                    atom_transition = ""
-                stoichiometry[compound_id][atom_transition] = 0
-
-            stoichiometry[compound_id][atom_transition] += coeff * sign
-
-    # Parse left-hand side and right-hand side
     parse_side(lhs, -1)  # Negative coefficients for LHS
     parse_side(rhs, 1)  # Positive coefficients for RHS
 
+    if not stoichiometry:
+        raise ValueError(f"Reaction equation '{equation}' has no compounds.")
     return stoichiometry, reversible
 
 
@@ -378,4 +413,6 @@ def extract_atom_pattern(compound_pattern: str):
         compound, pattern = match.groups()
         return compound, pattern
     else:
-        raise ValueError(f"No atom pattern found in the input: {compound}")
+        raise ValueError(
+            f"No atom pattern found in the input: {compound_pattern}"
+        )

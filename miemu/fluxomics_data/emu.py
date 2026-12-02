@@ -1,10 +1,91 @@
 """emu_map.py includes a class for maps that generated from EMU algorithm."""
 
-from typing import Optional
+from typing import Iterable, Optional
 
 import pandas as pd
 from pydantic import BaseModel, PositiveInt, computed_field, model_validator
 from sympy import Mul, Symbol
+
+
+def parse_atom_positions(atom_string: str) -> tuple[int, ...]:
+    """Parse an EMU atom-position string into 1-indexed integer positions.
+
+    Two formats are accepted:
+
+    * compact, one digit per atom (only for positions 1-9): ``"123"``
+    * comma-separated (any positive position): ``"1,2,10"``.  A single
+      position is written with a trailing comma, ``"11,"``, because ``"11"``
+      is the compact form of atoms 1 and 1.
+
+    Parameters
+    ----------
+    atom_string : str
+        The atom part of an EMU ID, e.g. ``"234"`` in ``"Glu_234"``.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The atom positions, e.g. ``(2, 3, 4)``.
+
+    Raises
+    ------
+    ValueError
+        If the string is empty, contains non-numeric characters, or contains
+        a position < 1 or a repeated position (e.g. ``"10"`` or ``"11"`` in
+        compact form, which would otherwise be silently read as atoms 1 and 0
+        or atoms 1 and 1).
+    """
+    hint = (
+        "For compounds with 10 or more atoms use comma-separated positions, "
+        "e.g. '1,2,10', or '11,' for atom 11 alone."
+    )
+    if "," in atom_string:
+        text = atom_string[:-1] if atom_string.endswith(",") else atom_string
+        parts = text.split(",")
+    else:
+        parts = list(atom_string)
+    if not parts or not all(p.isdigit() for p in parts):
+        raise ValueError(
+            f"Invalid EMU atom positions '{atom_string}': expected digits, "
+            f"e.g. '123'. {hint}"
+        )
+    positions = tuple(int(p) for p in parts)
+    if any(p < 1 for p in positions):
+        raise ValueError(
+            f"Invalid EMU atom positions '{atom_string}': positions start "
+            f"at 1. {hint}"
+        )
+    if len(set(positions)) != len(positions):
+        raise ValueError(
+            f"Invalid EMU atom positions '{atom_string}': repeated position. "
+            f"{hint}"
+        )
+    return positions
+
+
+def format_atom_positions(positions: Iterable[int]) -> str:
+    """Format atom positions as an EMU atom string (inverse of parsing).
+
+    Positions are sorted numerically.  If every position is a single digit
+    the compact form (``"123"``) is used, so EMU IDs of small compounds are
+    unchanged; otherwise positions are comma-separated (``"1,2,10"``, or
+    ``"11,"`` for a single position).
+
+    Parameters
+    ----------
+    positions : iterable of int
+        1-indexed atom positions.
+
+    Returns
+    -------
+    str
+        The EMU atom string.
+    """
+    ordered = sorted(int(p) for p in positions)
+    if all(p <= 9 for p in ordered):
+        return "".join(str(p) for p in ordered)
+    text = ",".join(str(p) for p in ordered)
+    return text + "," if len(ordered) == 1 else text
 
 
 class EMU(BaseModel):
@@ -52,18 +133,15 @@ class EMU(BaseModel):
     def atom_number(self) -> tuple[int, ...]:
         """Convert atom pattern to integer representation.
 
-        e.g. "234" will become (2,3,4).
+        e.g. "234" will become (2,3,4) and "1,2,10" will become (1,2,10).
         """
-        if self.atom_number_input.isdigit():
-            return tuple(map(int, self.atom_number_input))
-        else:
-            raise ValueError("The EMU string contains non-numeric characters.")
+        return parse_atom_positions(self.atom_number_input)
 
     @computed_field
     @property
     def size(self) -> PositiveInt:
         """Return the size of EMU."""
-        return len(self.atom_number_input)
+        return len(self.atom_number)
 
 
 class EMUReaction(BaseModel):
@@ -95,12 +173,12 @@ class EMUReaction(BaseModel):
         """Check if the atoms are balanced in the EMU reaction."""
         lhs_atoms, rhs_atoms = 0, 0
         for emu_id, coeff in self.emu_stoichiometry.items():
-            # Extract atom pattern from EMU ID (assuming it follows 'compound_atoms' format)
-            atom_pattern = emu_id.split("_")[-1]
+            # EMU IDs follow '<compound>_<atoms>'; compound IDs may contain '_'.
+            n_atoms = len(parse_atom_positions(emu_id.rpartition("_")[2]))
             if coeff < 0:  # Reactant
-                lhs_atoms += len(atom_pattern) * abs(coeff)
+                lhs_atoms += n_atoms * abs(coeff)
             else:  # Product
-                rhs_atoms += len(atom_pattern) * abs(coeff)
+                rhs_atoms += n_atoms * abs(coeff)
 
         if lhs_atoms != rhs_atoms:
             raise ValueError(

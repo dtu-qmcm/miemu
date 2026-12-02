@@ -113,24 +113,40 @@ class FluxomicsDataset(BaseModel):
 
     @field_validator("flux_measurements")
     def check_unique_replicates(cls, v) -> List[FluxMeasurement]:
-        """Check flux measurement ids are unique for each experiment."""
+        """Check each (experiment, reaction, replicate) is measured once."""
+        seen: set = set()
         for measurement in v:
-            experiment_replicates = {}
-            # TODO: rxn_id is not unique
-            if measurement.experiment_id in experiment_replicates:
-                if (
-                    measurement.replicate
-                    in experiment_replicates[measurement.experiment_id]
-                ):
-                    raise ValueError(
-                        f"Duplicate replicate {measurement.replicate} found for experiment_id {measurement.experiment_id}"
-                    )
-                experiment_replicates[measurement.experiment_id].add(
-                    measurement.replicate
+            key = (
+                measurement.experiment_id,
+                measurement.reaction_id,
+                measurement.replicate,
+            )
+            if key in seen:
+                raise ValueError(
+                    f"Duplicate flux measurement for reaction "
+                    f"{measurement.reaction_id}, replicate "
+                    f"{measurement.replicate}, experiment "
+                    f"{measurement.experiment_id}."
                 )
-            else:
-                experiment_replicates[measurement.experiment_id] = {
-                    measurement.replicate
-                }
+            seen.add(key)
+        return v
 
+    @field_validator("mid_measurements")
+    def check_unique_mid_replicates(cls, v) -> List[MIDMeasurement]:
+        """Check each (experiment, fragment, replicate) is measured once."""
+        seen: set = set()
+        for measurement in v:
+            key = (
+                measurement.experiment_id,
+                measurement.fragment_id,
+                measurement.replicate,
+            )
+            if key in seen:
+                raise ValueError(
+                    f"Duplicate MID measurement for fragment "
+                    f"{measurement.fragment_id}, replicate "
+                    f"{measurement.replicate}, experiment "
+                    f"{measurement.experiment_id}."
+                )
+            seen.add(key)
         return v

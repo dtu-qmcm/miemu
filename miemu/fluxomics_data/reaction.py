@@ -1,7 +1,9 @@
 """reaction_network.py includes the description of reactions."""
 
 import hashlib
+import math
 import warnings
+from collections import Counter
 from typing import Optional
 
 from pydantic import (
@@ -82,23 +84,56 @@ class Reaction(BaseModel):
         cls, v: dict[str, dict[str, float]]
     ) -> dict[str, dict[str, float]]:
         """Check that the stoichiometry input is non-empty."""
-        assert len(v.keys()) > 1, "Stoichiometry must be non-empty."
+        if not any(v.values()):
+            raise ValueError("Stoichiometry must be non-empty.")
         return v
+
+    @property
+    def is_sink(self) -> bool:
+        """Whether the reaction only consumes compounds (e.g. ``B(abc) ->``).
+
+        Sink (outflow) reactions remove atoms from the system, so they are
+        exempt from the atom-balance check.
+        """
+        coeffs = [c for t in self.stoichiometry_input.values() for c in t.values()]
+        return all(c <= 0 for c in coeffs) and any(c < 0 for c in coeffs)
 
     @model_validator(mode="after")
     def check_atom_balance(self):
-        """Check if the atoms are balanced in the reaction."""
-        lhs_atoms, rhs_atoms = 0, 0
-        for compound, transitions in self.stoichiometry.items():
-            for transition, coeff in transitions.items():
-                if coeff < 0:  # Reactant
-                    lhs_atoms += sum(transition.pattern_tuple) * abs(coeff)
-                else:  # Product
-                    rhs_atoms += sum(transition.pattern_tuple) * abs(coeff)
-        if lhs_atoms != rhs_atoms:
+        """Check that every labelled atom maps from reactants to products.
+
+        Each atom letter is counted on each side, weighted by the absolute
+        stoichiometric coefficient (so ``0.5*Suc(abcd) + 0.5*Suc(dcba)``
+        contributes one of each letter).  The reaction is balanced when both
+        sides contain the same letters with the same weights.  Sink reactions
+        (no products) are allowed; source reactions (no reactants) are not,
+        because the substrate MID of a compound created from nothing is
+        undefined - model such inputs as a substrate compound instead.
+        """
+        coeffs = [c for t in self.stoichiometry_input.values() for c in t.values()]
+        if all(c >= 0 for c in coeffs):
             raise ValueError(
-                f"Unbalanced atoms in reaction {self.id}: {lhs_atoms} != {rhs_atoms}"
+                f"Reaction {self.id} has no reactants. Source reactions are "
+                "not supported; model the input as a substrate compound "
+                "(e.g. 'Aext(abc) -> A(abc)') and give it a tracer."
             )
+        if self.is_sink:
+            return self
+
+        lhs: Counter = Counter()
+        rhs: Counter = Counter()
+        for transitions in self.stoichiometry_input.values():
+            for pattern, coeff in transitions.items():
+                side = lhs if coeff < 0 else rhs
+                for letter in pattern:
+                    side[letter] += abs(coeff)
+        for letter in set(lhs) | set(rhs):
+            if not math.isclose(lhs[letter], rhs[letter], abs_tol=1e-9):
+                raise ValueError(
+                    f"Unbalanced atoms in reaction {self.id}: atom "
+                    f"'{letter}' appears {lhs[letter]:g} time(s) in reactants "
+                    f"and {rhs[letter]:g} time(s) in products."
+                )
         return self
 
 

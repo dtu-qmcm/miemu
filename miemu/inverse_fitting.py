@@ -22,14 +22,14 @@ model and SymPy-based matrix construction.
 """
 
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 import numpy as np
 from scipy.linalg import null_space, pinv
 from scipy.optimize import minimize
 
 from miemu.emu_algorithm import decompose_network
-from miemu.fluxomics_data.emu import EMU, EMUMap
+from miemu.fluxomics_data.emu import EMU, EMUMap, parse_atom_positions
 from miemu.fluxomics_data.fluxomics_dataset import FluxomicsDataset
 from miemu.forward_simulation import forward_simulation
 
@@ -41,15 +41,56 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def reverse_reaction_pairs(reaction_network) -> Dict[str, str]:
+    """Map each reversible reaction to its separate reverse reaction.
+
+    Reversible reactions are split on loading into a forward reaction ``X``
+    (``reversible=True``) and a reverse reaction ``X_rev`` whose
+    stoichiometry is the exact negation of ``X``.  Only such pairs are
+    returned, so a hand-written reaction that merely happens to be named
+    ``X_rev`` is not mistaken for the reverse of ``X``.
+
+    Returns
+    -------
+    dict[str, str]
+        ``{forward_id: reverse_id}``.
+    """
+    by_id = {r.id: r for r in reaction_network.reactions}
+    pairs = {}
+    for rid, reaction in by_id.items():
+        reverse = by_id.get(f"{rid}_rev")
+        if reverse is None or not reaction.reversible:
+            continue
+        negated = {
+            cpd: {pat: -coeff for pat, coeff in stoich.items()}
+            for cpd, stoich in reaction.stoichiometry_input.items()
+        }
+        if negated == reverse.stoichiometry_input:
+            pairs[rid] = reverse.id
+    return pairs
+
+
 def identify_balanced_compounds(reaction_network) -> list:
     """Return compounds that participate as both reactant and product.
 
     These are the metabolites at steady state — they appear in the
     stoichiometric matrix.  End substrates (only reactants) and end
     products (only products) are excluded.
+
+    Reversible reactions are considered in their forward direction only
+    (their ``_rev`` counterparts are ignored).  Otherwise every compound of a
+    reversible reaction would look like both a reactant and a product, so an
+    external substrate with reversible uptake (``Aext <-> A``) or a cofactor
+    that only appears in one reversible reaction would wrongly be balanced,
+    forcing that reaction's net flux to zero.  To override the automatic
+    choice, pass ``balanced_compounds`` to :func:`build_stoichiometric_matrix`
+    or :func:`fit_fluxes`.
     """
+    reverse_ids = set(reverse_reaction_pairs(reaction_network).values())
     roles: dict[str, set] = {}
     for reaction in reaction_network.reactions:
+        if reaction.id in reverse_ids:
+            continue
         for compound, stoich in reaction.stoichiometry.items():
             net = sum(stoich.values())
             if compound not in roles:
@@ -73,7 +114,8 @@ def build_stoichiometric_matrix(
     ----------
     reaction_network : ReactionNetwork
     balanced_compounds : list, optional
-        Compounds at steady state.  If None, auto-detected.
+        Compounds at steady state.  If None, auto-detected with
+        :func:`identify_balanced_compounds`.
 
     Returns
     -------
@@ -83,6 +125,16 @@ def build_stoichiometric_matrix(
     """
     if balanced_compounds is None:
         balanced_compounds = identify_balanced_compounds(reaction_network)
+    else:
+        known = {
+            cpd for r in reaction_network.reactions for cpd in r.stoichiometry_input
+        }
+        unknown = sorted(set(balanced_compounds) - known)
+        if unknown:
+            raise ValueError(
+                f"Balanced compound(s) {unknown} do not appear in any reaction."
+            )
+        balanced_compounds = list(balanced_compounds)
 
     reactions = sorted(reaction_network.reactions, key=lambda r: r.id)
     reaction_ids = [r.id for r in reactions]
@@ -187,6 +239,7 @@ def fit_fluxes(
     max_iters: int = 400,
     scale_variables: bool = False,
     compute_covariance: bool = True,
+    balanced_compounds: Optional[List[str]] = None,
 ) -> FitResults:
     """Fit metabolic fluxes to measured MIDs and fluxes via SLSQP.
 
@@ -208,7 +261,12 @@ def fit_fluxes(
         Dataset with reaction network, tracers, and measurements.
     target_emus : list of (emu_id, compound, atom_pattern)
         EMUs to decompose and simulate.  ``emu_id`` is matched against
-        ``MIDMeasurement.fragment_id`` to find measured MIDs.
+        ``MIDMeasurement.fragment_id`` to find measured MIDs.  Measured
+        fragments that are not listed here are ignored with a warning, and
+        a measured MID must contain exactly the mass isotopomers
+        M+0..M+n of its EMU (n = EMU size), otherwise a ``ValueError`` is
+        raised.  Replicate MID measurements each contribute their own
+        residuals.
     equivalent_emus : dict, optional
         Equivalent EMUs for symmetric metabolites (same format as
         ``decompose_network``).
@@ -218,7 +276,12 @@ def fit_fluxes(
         ``{reaction_id: (lower, upper)}`` bounds on *net* fluxes.
         Default: (-100, 100) for all.
     fit_measured_fluxes : bool
-        Whether to include flux measurements in the objective.
+        Whether to include flux measurements in the objective.  Each
+        replicate contributes its own residual.  A measurement on a
+        reversible reaction ``X`` is compared with the *net* flux
+        ``X - X_rev``, unless ``X_rev`` is also measured in the same
+        experiment, in which case both are treated as one-directional
+        (total) fluxes.
     ini_fluxes : dict, optional
         Initial guess ``{reaction_id: value}``.  If None, uses measured
         fluxes.  When ``n_starts > 1``, additional starts use random
@@ -248,6 +311,12 @@ def fit_fluxes(
         via finite differences).  This is the dominant cost of a single
         fit, so Monte Carlo loops that only need the point estimate should
         pass ``False``.  Default True.
+    balanced_compounds : list of str, optional
+        Compounds held at steady state (rows of the stoichiometric matrix).
+        If None, detected automatically by
+        :func:`identify_balanced_compounds`.  Pass this to declare explicitly
+        which compounds are internal; all others are treated as external
+        substrates or products.
 
     Returns
     -------
@@ -262,7 +331,7 @@ def fit_fluxes(
 
     # --- 1. Stoichiometric matrix & null space ---------------------------
     S, balanced_cpd, rxn_ids = build_stoichiometric_matrix(
-        dataset.reaction_network
+        dataset.reaction_network, balanced_compounds
     )
     n_rxns = len(rxn_ids)
     N = null_space(S)  # shape (n_rxns, n_free)
@@ -279,12 +348,36 @@ def fit_fluxes(
         emumap = decompose_network(
             target, dataset.reaction_network, equivalent_emus=equivalent_emus
         )
+        produced = {
+            product
+            for reactions in emumap.emu_map.values()
+            for reaction in reactions
+            for product in reaction.products
+        }
+        if emu_id not in produced:
+            raise ValueError(
+                f"Target EMU {emu_id} is not produced by any reaction in the "
+                "network, so it cannot be simulated."
+            )
         emumaps.append((emu_id, emumap))
     logger.info(f"Decomposed {len(emumaps)} target EMUs")
 
     # --- 3. Collect measured MIDs ----------------------------------------
-    measured_mids = _collect_measured_mids(dataset, experiment_id)
-    measured_fluxes = _collect_measured_fluxes(dataset, experiment_id)
+    target_sizes = {
+        emu_id: len(parse_atom_positions(atoms))
+        for emu_id, _, atoms in target_emus
+    }
+    measured_mids = _select_measured_mids(
+        _collect_measured_mids(dataset, experiment_id),
+        target_sizes,
+        experiment_id,
+    )
+    measured_fluxes = _collect_measured_fluxes(
+        dataset,
+        experiment_id,
+        rxn_ids,
+        reverse_reaction_pairs(dataset.reaction_network),
+    )
 
     # --- 4. Build objective ----------------------------------------------
     def objective(u):
@@ -305,21 +398,16 @@ def fit_fluxes(
         except (np.linalg.LinAlgError, ValueError):
             return 1e12
 
-        # MID residuals (weighted by inverse std)
+        # MID residuals (weighted by inverse std), one set per replicate.
+        # Lengths were validated against the EMU sizes before optimizing.
         obj_val = 0.0
-        for emu_id, (means, sds) in measured_mids.items():
-            sim = sim_mids.get(emu_id)
-            if sim is None:
-                continue
-            for mi, (m_exp, sd) in enumerate(zip(means, sds)):
-                if mi < len(sim) and sd > 0:
-                    obj_val += ((sim[mi] - m_exp) / sd) ** 2
+        for m in measured_mids:
+            obj_val += float(np.sum(((sim_mids[m.fragment_id] - m.means) / m.sds) ** 2))
 
-        # Flux residuals
+        # Flux residuals (net flux for reversible reactions, see docstring)
         if fit_measured_fluxes:
-            for rid, (m_val, sd) in measured_fluxes.items():
-                if rid in flux_dict and sd > 0:
-                    obj_val += ((flux_dict[rid] - m_val) / sd) ** 2
+            for f in measured_fluxes:
+                obj_val += ((_simulated_flux(f, flux_dict) - f.value) / f.sd) ** 2
 
         return obj_val
 
@@ -358,9 +446,7 @@ def fit_fluxes(
             [ini_fluxes.get(rid, 0.0) for rid in rxn_ids]
         )
     else:
-        v_base = np.array(
-            [measured_fluxes.get(rid, (0.0, 1.0))[0] for rid in rxn_ids]
-        )
+        v_base = _initial_fluxes_from_measurements(measured_fluxes, rxn_ids)
     u_base = pinv(N) @ v_base  # map to free-flux space
 
     # Bounds on free fluxes
@@ -506,10 +592,11 @@ def estimate_covariance(
         Decomposed EMU networks.
     dataset : FluxomicsDataset
     experiment_id : str
-    measured_mids : dict
-        ``{fragment_id: (means, sds)}``
-    measured_fluxes : dict
-        ``{reaction_id: (measured_flux, error)}``
+    measured_mids : list of MeasuredMID
+        One entry per (fragment, replicate), see :func:`_collect_measured_mids`.
+    measured_fluxes : list of MeasuredFlux
+        One entry per (reaction, replicate), see
+        :func:`_collect_measured_fluxes`.
     fit_measured_fluxes : bool
 
     Returns
@@ -526,17 +613,16 @@ def estimate_covariance(
     # Jacobian rows: MID residuals, then flux residuals
     # Jacobian cols: free fluxes u
 
-    # Collect all residual indices
-    residual_info = []  # (emu_id, mass_isotopomer_index, sd)
-    for emu_id, (means, sds) in measured_mids.items():
-        for mi in range(len(means)):
-            residual_info.append(("mid", emu_id, mi, sds[mi]))
+    # Collect all residual indices: one row per measured MID component (per
+    # replicate) and one per flux measurement (per replicate).
+    residual_info = []  # (type, MeasuredMID or MeasuredFlux, mi, sd)
+    for m in measured_mids:
+        for mi in range(len(m.means)):
+            residual_info.append(("mid", m, mi, m.sds[mi]))
 
     if fit_measured_fluxes:
-        for rid in rxn_ids:
-            if rid in measured_fluxes:
-                _, sd = measured_fluxes[rid]
-                residual_info.append(("flux", rid, None, sd))
+        for f in measured_fluxes:
+            residual_info.append(("flux", f, None, f.sd))
 
     n_residuals = len(residual_info)
     J = np.zeros((n_residuals, n_free))
@@ -575,14 +661,17 @@ def estimate_covariance(
                            "Jacobian column left at zero")
             continue
 
-        for j, (rtype, rid_or_eid, mi, sd) in enumerate(residual_info):
+        for j, (rtype, meas, mi, sd) in enumerate(residual_info):
             if rtype == "mid":
-                sp = sim_plus.get(rid_or_eid)
-                sm = sim_minus.get(rid_or_eid)
+                sp = sim_plus.get(meas.fragment_id)
+                sm = sim_minus.get(meas.fragment_id)
                 if sp is not None and sm is not None and mi < len(sp) and mi < len(sm):
                     J[j, k] = (sp[mi] - sm[mi]) / (2 * h) / sd
             elif rtype == "flux":
-                J[j, k] = (flux_plus[rid_or_eid] - flux_minus[rid_or_eid]) / (2 * h) / sd
+                J[j, k] = (
+                    _simulated_flux(meas, flux_plus)
+                    - _simulated_flux(meas, flux_minus)
+                ) / (2 * h) / sd
 
     # --- Gauss-Newton Hessian and covariance -----------------------------
     H = J.T @ J  # H = J^T Σ⁻¹ J (already scaled by 1/sd in J)
@@ -602,43 +691,194 @@ def estimate_covariance(
 # ---------------------------------------------------------------------------
 
 
+class MeasuredMID(NamedTuple):
+    """One measured MID (a single replicate of a single fragment)."""
+
+    fragment_id: str
+    replicate: int
+    means: np.ndarray  # normalized intensities, index = mass isotopomer
+    sds: np.ndarray  # normalized standard deviations
+
+
+class MeasuredFlux(NamedTuple):
+    """One measured flux (a single replicate of a single reaction).
+
+    If ``reverse_id`` is set, the measurement is of the net flux
+    ``v[reaction_id] - v[reverse_id]``.
+    """
+
+    reaction_id: str
+    replicate: int
+    value: float
+    sd: float
+    reverse_id: Optional[str] = None
+
+
+def _simulated_flux(measurement: MeasuredFlux, flux_dict: Dict[str, float]) -> float:
+    """Return the simulated counterpart of a flux measurement."""
+    value = flux_dict[measurement.reaction_id]
+    if measurement.reverse_id is not None:
+        value -= flux_dict[measurement.reverse_id]
+    return value
+
+
 def _collect_measured_mids(
     dataset: FluxomicsDataset, experiment_id: str
-) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+) -> List[MeasuredMID]:
     """Extract measured MID means and stds from the dataset.
 
     Returns
     -------
-    dict
-        ``{fragment_id: (means_array, sds_array)}``
+    list of MeasuredMID
+        One entry per (fragment, replicate), with components ordered by
+        mass isotopomer.
+
+    Raises
+    ------
+    ValueError
+        If the mass isotopomer IDs of a measurement are not exactly
+        0, 1, ..., n, or a (fragment, replicate) pair occurs twice.
     """
-    out = {}
+    out = []
+    seen = set()
     for mid in dataset.mid_measurements:
         if mid.experiment_id != experiment_id:
             continue
+        key = (mid.fragment_id, mid.replicate)
+        if key in seen:
+            raise ValueError(
+                f"Duplicate MID measurement for fragment {mid.fragment_id}, "
+                f"replicate {mid.replicate}, experiment {experiment_id}."
+            )
+        seen.add(key)
         components = sorted(
             mid.measured_components,
             key=lambda c: int(c.mass_isotopomer_id),
         )
+        isotopomers = [int(c.mass_isotopomer_id) for c in components]
+        if isotopomers != list(range(len(components))):
+            raise ValueError(
+                f"MID measurement {mid.fragment_id} (replicate "
+                f"{mid.replicate}) has mass isotopomers {isotopomers}; "
+                f"expected 0..{len(components) - 1} with none missing."
+            )
         means = np.array([c.normalized_intensity for c in components])
-        sds = np.array([c.measured_std_dev for c in components])
-        out[mid.fragment_id] = (means, sds)
+        sds = np.array([c.normalized_std_dev for c in components])
+        out.append(MeasuredMID(mid.fragment_id, mid.replicate, means, sds))
     return out
+
+
+def _select_measured_mids(
+    measured_mids: List[MeasuredMID],
+    target_sizes: Dict[str, int],
+    experiment_id: str,
+) -> List[MeasuredMID]:
+    """Keep the measurements of target EMUs and check their lengths.
+
+    Measurements of fragments that are not target EMUs, and target EMUs
+    without a measurement, are reported with a warning.  A measured MID whose
+    length differs from its EMU's (size + 1) raises a ``ValueError`` -
+    comparing them position by position would be meaningless.
+    """
+    ignored = sorted({m.fragment_id for m in measured_mids} - set(target_sizes))
+    if ignored:
+        logger.warning(
+            f"MID measurement(s) {ignored} in experiment {experiment_id} are "
+            "ignored because they are not in target_emus."
+        )
+    selected = [m for m in measured_mids if m.fragment_id in target_sizes]
+
+    unmeasured = sorted(set(target_sizes) - {m.fragment_id for m in selected})
+    if unmeasured:
+        logger.warning(
+            f"Target EMU(s) {unmeasured} have no MID measurement in experiment "
+            f"{experiment_id} and do not contribute to the fit."
+        )
+
+    for m in selected:
+        expected = target_sizes[m.fragment_id] + 1
+        if len(m.means) != expected:
+            raise ValueError(
+                f"MID measurement {m.fragment_id} (replicate {m.replicate}) "
+                f"has {len(m.means)} mass isotopomers, but the EMU has "
+                f"{expected - 1} atoms and needs M+0..M+{expected - 1} "
+                f"({expected} values)."
+            )
+    return selected
 
 
 def _collect_measured_fluxes(
-    dataset: FluxomicsDataset, experiment_id: str
-) -> dict[str, tuple[float, float]]:
+    dataset: FluxomicsDataset,
+    experiment_id: str,
+    rxn_ids: List[str],
+    reverse_pairs: Dict[str, str],
+) -> List[MeasuredFlux]:
     """Extract measured flux values and errors.
+
+    A measurement on the forward reaction ``X`` of a reversible pair is
+    interpreted as the net flux ``X - X_rev``, unless ``X_rev`` is also
+    measured in the same experiment (then both are one-directional totals).
+    Measurements on reactions that are not in the network, or without a
+    value or error, are skipped with a warning.
 
     Returns
     -------
-    dict
-        ``{reaction_id: (measured_flux, error)}``
+    list of MeasuredFlux
+        One entry per (reaction, replicate).
     """
-    out = {}
-    for fm in dataset.flux_measurements:
-        if fm.experiment_id != experiment_id:
+    measurements = [
+        fm for fm in dataset.flux_measurements if fm.experiment_id == experiment_id
+    ]
+    measured_ids = {fm.reaction_id for fm in measurements}
+    known = set(rxn_ids)
+    out = []
+    for fm in measurements:
+        if fm.reaction_id not in known:
+            logger.warning(
+                f"Flux measurement for {fm.reaction_id} in experiment "
+                f"{experiment_id} is ignored: reaction not in the network."
+            )
             continue
-        out[fm.reaction_id] = (fm.measured_flux, fm.measurement_error)
+        if fm.measured_flux is None or fm.measurement_error is None:
+            logger.warning(
+                f"Flux measurement for {fm.reaction_id} in experiment "
+                f"{experiment_id} is ignored: missing value or error."
+            )
+            continue
+        reverse_id = reverse_pairs.get(fm.reaction_id)
+        if reverse_id in measured_ids:
+            reverse_id = None
+        out.append(
+            MeasuredFlux(
+                fm.reaction_id,
+                fm.replicate,
+                float(fm.measured_flux),
+                float(fm.measurement_error),
+                reverse_id,
+            )
+        )
     return out
+
+
+def _initial_fluxes_from_measurements(
+    measured_fluxes: List[MeasuredFlux], rxn_ids: List[str]
+) -> np.ndarray:
+    """Build a starting flux vector from (replicate-averaged) measurements.
+
+    Unmeasured reactions start at 0.  A net measurement of a reversible
+    reaction puts the flux on the forward reaction if positive and on the
+    reverse reaction if negative.
+    """
+    values: Dict[Tuple[str, Optional[str]], list] = {}
+    for f in measured_fluxes:
+        values.setdefault((f.reaction_id, f.reverse_id), []).append(f.value)
+    v = dict.fromkeys(rxn_ids, 0.0)
+    for (rid, reverse_id), vals in values.items():
+        mean = float(np.mean(vals))
+        if reverse_id is None:
+            v[rid] = mean
+        elif mean >= 0:
+            v[rid] = mean
+        else:
+            v[reverse_id] = -mean
+    return np.array([v[rid] for rid in rxn_ids])

@@ -18,7 +18,13 @@ from typing import Optional
 
 import pandas as pd
 
-from miemu.fluxomics_data.emu import EMU, EMUMap, EMUReaction
+from miemu.fluxomics_data.emu import (
+    EMU,
+    EMUMap,
+    EMUReaction,
+    format_atom_positions,
+    parse_atom_positions,
+)
 from miemu.fluxomics_data.reaction import Reaction
 from miemu.fluxomics_data.reaction_network import ReactionNetwork
 
@@ -203,7 +209,7 @@ def _atom_mapping_to_reaction(
                 if not matched_positions:
                     continue
 
-                emu_size = len(matched_positions)
+                emu_size = len(parse_atom_positions(matched_positions))
                 emu_id = f"{cpd}_{matched_positions}"
 
                 # Handle symmetric metabolites: remap to canonical form.
@@ -244,7 +250,10 @@ def _find_matchable_atoms(pattern: str, matched_atoms: str) -> str:
     """Find which positions in *pattern* match the atoms in *matched_atoms*.
 
     For each character in *matched_atoms*, find its position (1-indexed)
-    within *pattern*.  Returns a sorted string of position numbers.
+    within *pattern*.  Returns the positions formatted as an EMU atom
+    string (numerically sorted; comma-separated if any position is >= 10,
+    see :func:`~miemu.fluxomics_data.emu.format_atom_positions`).  Returns
+    an empty string if no atom matches.
 
     Examples
     --------
@@ -252,8 +261,12 @@ def _find_matchable_atoms(pattern: str, matched_atoms: str) -> str:
     '23'
     >>> _find_matchable_atoms("dcbfea", "cb")
     '23'
+    >>> _find_matchable_atoms("abcdefghijk", "bk")
+    '2,11'
     """
     # Build a lookup for O(1) position finding.
-    pos_map = {char: str(i + 1) for i, char in enumerate(pattern)}
+    pos_map = {char: i + 1 for i, char in enumerate(pattern)}
     matched = [pos_map[char] for char in matched_atoms if char in pos_map]
-    return "".join(sorted(matched))
+    if not matched:
+        return ""
+    return format_atom_positions(matched)
